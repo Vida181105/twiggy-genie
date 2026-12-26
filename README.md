@@ -3,7 +3,7 @@
 A food ordering agent that respects your diet, allergies and budget, and never orders without your yes.
 It has three parts: a commerce API, an MCP server at `/mcp`, and a chat web app.
 
-**Live:** _add the Render URL here after deploying_
+**Live:** <https://twiggy-genie-k8fo.onrender.com>
 
 ```
 Browser ──REST, SSE──► FastAPI ──► Genie agent ──► /mcp ──► commerce service ──► SQLite
@@ -55,7 +55,7 @@ Choose *Streamable HTTP*, enter `http://localhost:8000/mcp`, and add the header
   "mcpServers": {
     "twiggy-genie": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://YOUR-APP.onrender.com/mcp",
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-k8fo.onrender.com/mcp",
                "--header", "Authorization:${TWIGGY_AUTH}"],
       "env": { "TWIGGY_AUTH": "Bearer <token>" }
     }

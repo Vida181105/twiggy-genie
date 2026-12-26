@@ -22,8 +22,9 @@ _bearer = HTTPBearer(auto_error=False)
 _DUMMY_HASH = bcrypt.hashpw(b"unused", bcrypt.gensalt()).decode()
 
 
-async def _hash(password: str) -> str:
-    return (await asyncio.to_thread(bcrypt.hashpw, password.encode(), bcrypt.gensalt())).decode()
+async def _hash(password: str, rounds: int = 12) -> str:
+    salt = bcrypt.gensalt(rounds)
+    return (await asyncio.to_thread(bcrypt.hashpw, password.encode(), salt)).decode()
 
 
 async def _verify(password: str, hashed: str) -> bool:
@@ -75,13 +76,15 @@ async def current_user(
 CurrentUser = Annotated[User, Depends(current_user)]
 
 
-async def create_user(email: str, password: str, profile: ProfileFields) -> User:
+async def create_user(
+    email: str, password: str, profile: ProfileFields, hash_rounds: int = 12
+) -> User:
     """Create an account. Raises 409 when the email is taken."""
     if len(password.encode()) > 72:
         raise HTTPException(422, "Password is too long (72 bytes at most)")
     lat, lng = config.CITY_COORDS[profile.city]
     user_id = str(uuid.uuid4())
-    hashed = await _hash(password)
+    hashed = await _hash(password, hash_rounds)
     try:
         async with connect() as db:
             await db.execute(
@@ -104,8 +107,13 @@ async def create_user(email: str, password: str, profile: ProfileFields) -> User
 
 
 async def create_eval_user(profile: ProfileFields) -> User:
-    """Create a throwaway user for the evaluation token endpoint."""
-    return await create_user(f"eval_{uuid.uuid4().hex}@test.com", secrets.token_urlsafe(24), profile)
+    """Create a throwaway user for the evaluation token endpoint.
+
+    The password is 192 random bits that nobody is told, so slow hashing would protect nothing.
+    On a small shared CPU it made this endpoint take seconds.
+    """
+    email = f"eval_{uuid.uuid4().hex}@test.com"
+    return await create_user(email, secrets.token_urlsafe(24), profile, hash_rounds=4)
 
 
 async def authenticate(email: str, password: str) -> User | None:

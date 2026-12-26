@@ -37,7 +37,7 @@ async def anon(seeded_db, tmp_path, monkeypatch) -> AsyncIterator[Client]:
     path = shutil.copy(seeded_db, tmp_path / "test.db")
     monkeypatch.setattr(config, "DATABASE_PATH", str(path))
     gensalt = bcrypt.gensalt
-    monkeypatch.setattr(bcrypt, "gensalt", lambda: gensalt(rounds=4))  # fast, tests only
+    monkeypatch.setattr(bcrypt, "gensalt", lambda _rounds=12: gensalt(4))  # fast, tests only
     ratelimit._hits.clear()
     # The session manager can run only once per instance, so each test gets a new one.
     from backend.mcp_server import mcp
