@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
     diet TEXT NOT NULL CHECK (diet IN ('veg', 'nonveg', 'jain', 'eggetarian')),
     allergens TEXT NOT NULL DEFAULT '[]',
     default_budget REAL NOT NULL DEFAULT 500,
+    address TEXT NOT NULL DEFAULT '',
     address_lat REAL NOT NULL,
     address_lng REAL NOT NULL,
     created_at TEXT NOT NULL
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS orders (
     status TEXT NOT NULL DEFAULT 'PLACED',
     timeline TEXT NOT NULL,
     eta_minutes INTEGER NOT NULL,
+    delivery_address TEXT NOT NULL DEFAULT '',
     delivery_lat REAL NOT NULL,
     delivery_lng REAL NOT NULL,
     created_at TEXT NOT NULL,
@@ -83,6 +85,26 @@ CREATE TABLE IF NOT EXISTS order_history (
     ordered_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_user ON order_history(user_id, ordered_at);
+-- A host shares `code`; friends' dishes join the host's cart until the group is closed.
+CREATE TABLE IF NOT EXISTS group_orders (
+    code TEXT PRIMARY KEY,
+    host_id TEXT NOT NULL REFERENCES users(id),
+    restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'ordered', 'closed')),
+    order_id TEXT REFERENCES orders(id),
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_group_open ON group_orders(host_id) WHERE status = 'open';
+CREATE TABLE IF NOT EXISTS group_items (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL REFERENCES group_orders(code),
+    member_id TEXT NOT NULL REFERENCES users(id),
+    dish_id TEXT NOT NULL REFERENCES dishes(id),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    created_at TEXT NOT NULL,
+    UNIQUE (code, member_id, dish_id)
+);
 -- The dishes Genie last showed a user, so "the second one" resolves without another search.
 CREATE TABLE IF NOT EXISTS chat_state (
     user_id TEXT PRIMARY KEY REFERENCES users(id),
@@ -129,6 +151,10 @@ async def init_db() -> None:
     async with connect() as db:
         await db.execute("PRAGMA journal_mode = WAL")
         await db.executescript(SCHEMA)
+        for table, column in (("users", "address"), ("orders", "delivery_address")):
+            columns = await (await db.execute(f"PRAGMA table_info({table})")).fetchall()
+            if column not in {c["name"] for c in columns}:  # database from an earlier version
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         row = await (await db.execute("SELECT COUNT(*) FROM dishes")).fetchone()
     if row[0] == 0:
         await seed()

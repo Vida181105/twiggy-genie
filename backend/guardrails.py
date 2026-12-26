@@ -129,6 +129,15 @@ _AVOID = re.compile(
     rf"can'?t (?:have|eat)|cannot (?:have|eat)|don'?t eat)\s+(?:any\s+)?({_LIST})",
     re.IGNORECASE,
 )
+# Hinglish: "peanut nahi chahiye", "bina dairy", "dairy ke bina"
+_AVOID_HINGLISH = re.compile(
+    rf"\bbina\s+({_LIST})|({_LIST})\s+(?:ke\s+bina|se\s+allergy|(?:bilkul\s+)?(?:nahi|nahin|mat)\b)",
+    re.IGNORECASE,
+)
+_BUDGET_HINGLISH = re.compile(
+    r"(?:₹|rs\.?)?\s*\b(\d{2,6})\s*(?:₹|rs\.?|rupees|rupaye)?\s*(?:ke\s+(?:andar|under|neeche)|se\s+kam|tak)\b",
+    re.IGNORECASE,
+)
 _FREE = re.compile(rf"\b({_WORD})s?[\s-]*(?:free|allergy|allergies|intoleran\w+)\b", re.IGNORECASE)
 _ALLOWED = re.compile(rf"\b({_WORD})s?\s+(?:is|are)\s+(?:ok|okay|fine|alright)\b", re.IGNORECASE)
 _BUDGET = re.compile(
@@ -160,10 +169,12 @@ def extract_constraints(user_messages: list[str]) -> ChatConstraints:
         for pattern in (_AVOID, _FREE):
             for match in pattern.finditer(text):
                 result.allergens |= _allergens_in(match.group(1))
+        for match in _AVOID_HINGLISH.finditer(text):
+            result.allergens |= _allergens_in(match.group(1) or match.group(2))
         if match := _DIET.search(text):
             diet = match.group(1).lower()
             result.diet = "veg" if diet == "vegetarian" else diet
-        if match := _BUDGET.search(text):
+        if match := _BUDGET.search(text) or _BUDGET_HINGLISH.search(text):
             result.max_total = float(match.group(1))
             result.max_total_is_new = index == len(user_messages) - 1
     return result
@@ -181,11 +192,41 @@ def stated_quantity(message: str) -> int:
     return max(int(match.group(1)), 1) if match else 1
 
 
+_SWAP = re.compile(
+    r"\b(?:swap|replace|exchange|switch|change)\b(.+?)\b(?:for|with|to)\b(.+)"
+    r"|(.+?)\b(?:ki jagah|ke badle|instead of)\b(.+)", re.I | re.S,
+)
+_MILDER = re.compile(r"\b(less|not so|kam|reduce\w*)\s+(spic\w+|teekh\w+|hot)|\bmild(er)?\b", re.I)
+_CHEAPER = re.compile(r"\b(cheaper|less expensive|sasta)\b", re.I)
+
+
+@dataclass
+class SwapRequest:
+    """ "Swap the paneer for something less spicy": what goes, and how the new dish compares."""
+
+    mentions: str  # the part of the message naming the dish to take out
+    milder: bool
+    cheaper: bool
+
+
+def swap_request(message: str) -> SwapRequest | None:
+    """Recognise a request to replace a dish that also says with what."""
+    match = _SWAP.search(message)
+    if not match or re.fullmatch(r"\W*(\d+|one|two|three|four|five|do|teen)\W*", match.group(2) or ""):
+        return None  # "change it to two" is about quantity
+    return SwapRequest(
+        # "X instead of Y" names the dish to take out second; the other forms name it first.
+        mentions=match.group(1) or (
+            match.group(4) if "instead of" in message.lower() else match.group(3)),
+        milder=bool(_MILDER.search(message)), cheaper=bool(_CHEAPER.search(message)),
+    )
+
+
 _NO = re.compile(
-    r"\b(no|nope|not|don'?t|do not|wait|stop|cancel|hold on|later|instead|change|swap|remove|nahi)\b", re.I
+    r"\b(no|nope|not|don'?t|do not|wait|stop|cancel|hold on|later|instead|change|swap|remove|nahi|nahin|mat|ruko)\b", re.I
 )
 _YES = re.compile(
-    r"\b(yes|yep|yeah|yup|ya|confirm(?:ed)?|sure|ok(?:ay)?|proceed|go ahead|do it|haan|"
+    r"\b(yes|yep|yeah|yup|ya|confirm(?:ed)?|sure|ok(?:ay)?|proceed|go ahead|do it|haan|han|ji|theek hai|thik hai|kar do|kardo|"
     r"place (?:it|the order|my order|order)|order it|sounds good|looks good|perfect)\b", re.I,
 )
 

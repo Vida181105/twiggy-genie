@@ -35,6 +35,8 @@ HIGH_VALUE_LIMIT = 2000
 DEFAULT_BUDGET = 500
 DELIVERY_SPEED_KMPH = 30
 MAX_QUANTITY = 50
+GROUP_TTL_HOURS = 6
+MAX_GROUP_MEMBERS = 20
 
 # 1.0 is the real schedule; larger values make the order simulator run faster.
 SIMULATOR_SPEED = float(os.getenv("SIMULATOR_SPEED", "1"))

@@ -66,12 +66,13 @@ async def search_restaurants(
     min_rating: Annotated[float | None, Field(ge=0, le=5)] = None,
     max_price_band: Annotated[int | None, Field(ge=1, le=4)] = None,
     q: Annotated[str | None, Field(description="Text in the restaurant name")] = None,
+    max_eta_minutes: Annotated[int | None, Field(gt=0)] = None,
 ) -> RestaurantList:
     """Find open restaurants, with delivery ETA. To find a dish, use search_dishes."""
     user = _user(ctx)
     result = await services.search_restaurants(
         user, city=city or user.city, cuisine=cuisine, veg_only=veg_only, min_rating=min_rating,
-        max_price_band=max_price_band, q=q, limit=20,
+        max_price_band=max_price_band, q=q, max_eta_minutes=max_eta_minutes, limit=20,
     )
     for restaurant in result.restaurants:
         restaurant.description = sanitize_restaurant_data(restaurant.description)
@@ -94,7 +95,7 @@ async def search_dishes(
         float | None, Field(gt=0, description="Only if the user stated a price limit")
     ] = None,
     min_spice: Annotated[int | None, Field(ge=1, le=5, description="Spicy means 4")] = None,
-    max_spice: Annotated[int | None, Field(ge=1, le=5, description="Mild means 2")] = None,
+    max_spice: Annotated[int | None, Field(ge=0, le=5, description="Mild means 2")] = None,
     max_eta_minutes: Annotated[int | None, Field(gt=0)] = None,
     sort_by: Literal["rating", "price", "eta", "spice"] = "rating",
 ) -> DishSearch:
@@ -140,6 +141,17 @@ async def update_cart_item(
         return await services.set_quantity(_user(ctx), quantity, dish_id=dish_id)
 
 
+@mcp.tool(annotations=WRITE)
+async def swap_cart_item(
+    ctx: Context,
+    dish_id: Annotated[str, Field(description="Dish in the cart to take out")],
+    new_dish_id: Annotated[str, Field(description="Dish to put in, from a search result")],
+) -> Cart:
+    """Replace one cart dish with another, keeping the quantity. Preview again afterwards."""
+    with _refusals():
+        return await services.swap_item(_user(ctx), dish_id, new_dish_id)
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
 async def clear_cart(ctx: Context) -> Cart:
     """Empty the cart, e.g. to switch restaurant."""
@@ -160,10 +172,16 @@ async def preview_order(ctx: Context) -> OrderPreview:
 
 
 @mcp.tool(annotations=DESTRUCTIVE)
-async def place_order(ctx: Context, confirmation_id: str) -> Order:
+async def place_order(
+    ctx: Context,
+    confirmation_id: str,
+    confirm_high_value: Annotated[
+        bool, Field(description="True only if the user agreed again to a total above ₹2,000")
+    ] = False,
+) -> Order:
     """Place the previewed order. Only after the user has seen the preview and said yes."""
     with _refusals():
-        return await services.place_order(_user(ctx), confirmation_id)
+        return await services.place_order(_user(ctx), confirmation_id, confirm_high_value)
 
 
 @mcp.tool(annotations=READ)

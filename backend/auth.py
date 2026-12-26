@@ -89,11 +89,13 @@ async def create_user(
         async with connect() as db:
             await db.execute(
                 """INSERT INTO users (id, email, password_hash, name, city, diet, allergens,
-                                      default_budget, address_lat, address_lng, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      default_budget, address, address_lat, address_lng,
+                                      created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     user_id, email.strip().lower(), hashed, profile.name, profile.city,
                     profile.diet, json.dumps(profile.allergens), profile.budget,
+                    (profile.address or "").strip(),
                     lat if profile.address_lat is None else profile.address_lat,
                     lng if profile.address_lng is None else profile.address_lng,
                     iso(utcnow()),
@@ -126,7 +128,7 @@ async def authenticate(email: str, password: str) -> User | None:
 
 
 async def update_profile(user: User, changes: ProfileUpdate) -> User:
-    """Apply the fields that were sent. Moving city also moves the default address."""
+    """Apply the fields that were sent. Moving city resets an address not sent with it."""
     fields = changes.model_dump(exclude_unset=True, exclude_none=True)
     if "budget" in fields:
         fields["default_budget"] = fields.pop("budget")
@@ -134,6 +136,7 @@ async def update_profile(user: User, changes: ProfileUpdate) -> User:
         fields["allergens"] = json.dumps(fields["allergens"])
     if "city" in fields and fields["city"] != user.city:
         lat, lng = config.CITY_COORDS[fields["city"]]
+        fields.setdefault("address", "")
         fields.setdefault("address_lat", lat)
         fields.setdefault("address_lng", lng)
     if fields:

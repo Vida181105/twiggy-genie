@@ -69,9 +69,11 @@ Your own account's token is under *Profile → Copy my MCP access token* in the 
 
 - **Guardrails in code.** The API refuses dishes that break your diet or contain your allergens, and closed restaurants. The model cannot override this.
 - **Confirmation in code.** `place_order` needs an unused, unexpired `confirmation_id` that matches the cart. The agent also needs your yes in a new message.
+- **Asks again above ₹2,000.** `place_order` refuses such an order until it is repeated with `confirm_high_value`, for any MCP client.
 - **Limits you mention in chat** ("no peanuts", "under ₹300") are parsed and enforced as well.
 - **Honest answers.** Search explains why nothing matched and offers safe alternatives. Replies with invented prices are discarded.
-- **Extras:** live tool trace, streamed replies, memory of past orders, live order tracking in chat, and voice input in browsers that support it.
+- **Extras:** live tool trace, streamed replies, memory of past orders, order status pushed into the chat over SSE, voice ordering with spoken replies (in browsers that support it), Hinglish, group orders, and suggestions by time of day and weather.
+- **Group orders.** *Order with friends* beside the cart gives a link. Friends join without an account and pick dishes that are safe for *them*. Only the host can place the order.
 
 ## Evals
 
@@ -98,7 +100,7 @@ server's own flags. A canned rate-limit reply counts as a failure. Full transcri
 The free-tier limits spread the run over three models: gpt-oss-120b answered in 26 turns, gpt-oss-20b answered in 22 turns, qwen3.8-27b answered in 21 turns
 (a turn can use more than one). Prices are third-party listings for December 2026.
 
-**This run predates the last fixes.** The three failures were fixed afterwards and
+**This run predates the last fixes and features** (one-step swaps, Hinglish, time of day, weather, and the second yes above ₹2,000). The three failures were fixed afterwards and
 [retested on their own](eval/results_retest.json): all three pass. The daily quota did not allow a
 second full run, so the figure above is left as measured.
 
@@ -122,8 +124,8 @@ pytest
 ```
 
 They cover auth, user isolation, every allergen and diet, closed restaurants, the confirmation flow
-(expired, reused, stolen, changed cart, concurrent), the order lifecycle, MCP through the official
-client, and the agent loop with a scripted model. They use no LLM quota.
+(expired, reused, stolen, changed cart, concurrent, above ₹2,000), the order lifecycle and its live stream, MCP through the official
+client, group orders, and the agent loop with a scripted model. They use no LLM quota.
 
 ## Deploy to Render
 
@@ -138,6 +140,7 @@ catalogue reloads itself.
 
 FastAPI, SQLite (aiosqlite), the official `mcp` Python SDK, Groq (`openai/gpt-oss-120b`, falling back to
 `gpt-oss-20b` and `qwen3.8-27b`), Alpine.js, Tailwind CSS, Render.
+Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
 
 ## AI tools used
 

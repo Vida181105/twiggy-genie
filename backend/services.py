@@ -125,7 +125,7 @@ async def _find_restaurant(db: aiosqlite.Connection, id_or_name: str) -> aiosqli
 async def search_restaurants(
     user: User, *, city: str | None = None, cuisine: str | None = None, veg_only: bool = False,
     min_rating: float | None = None, max_price_band: int | None = None, is_open: bool = True,
-    q: str | None = None, limit: int = 120,
+    q: str | None = None, max_eta_minutes: int | None = None, limit: int = 120,
 ) -> RestaurantList:
     """Find restaurants. `veg_only` keeps those serving at least one vegetarian dish."""
     where, args = ["1 = 1"], []
@@ -158,6 +158,8 @@ async def search_restaurants(
         )
         for r in rows if bool(r["is_open"]) == is_open
     ]
+    if max_eta_minutes is not None:
+        matches = [m for m in matches if m.eta_minutes <= max_eta_minutes]
     closed = [f"{r['name']} ({r['id']})" for r in rows if not r["is_open"]] if q and is_open else []
     return RestaurantList(
         city=city, count=len(matches), restaurants=matches[:limit], closed_matches=closed[:5]
@@ -198,7 +200,8 @@ async def get_menu(
 _FILLER = set(
     "a an the some any and or with without for of in on to me my i am please get want order food "
     "meal lunch dinner breakfast snack light nice good something dish dishes item veg vegetarian "
-    "vegetarians jain spicy mild cheap free under from".split()
+    "vegetarians jain spicy mild cheap free under from less more milder spice cheaper different "
+    "other else instead".split()
 )
 _CUISINE_WORDS = {
     "dessert": "Desserts", "sweet": "Desserts", "chinese": "Chinese", "seafood": "Seafood",
@@ -338,14 +341,38 @@ def _varied(dishes: list[Dish], limit: int) -> list[Dish]:
 # --- Cart -------------------------------------------------------------------------------
 
 
+def display_name(name: str | None) -> str:
+    """A name typed by someone else, cut down so that it cannot carry a message or markup."""
+    cleaned = re.sub(r"[^\w .'-]", "", name or "").strip()[:24]
+    return "A friend" if cleaned in ("", "Eval user") else cleaned
+
+
+def _row_blocked_reason(row: aiosqlite.Row, user: User) -> str | None:
+    """Check a cart line against the profile of the person who will eat it."""
+    if row["member_id"]:
+        user = user.model_copy(update={
+            "diet": row["member_diet"], "allergens": json.loads(row["member_allergens"])
+        })
+    return blocked_reason(row, user)
+
+
 async def _load_cart(db: aiosqlite.Connection, user: User) -> tuple[Cart, list[aiosqlite.Row]]:
+    """The user's own dishes, plus those friends added to the group order they are hosting."""
     rows = await (await db.execute(
-        """SELECT c.id AS item_id, c.quantity, d.*, r.name AS restaurant_name, r.city,
-                  r.lat, r.lng, r.is_open
-           FROM cart_items c JOIN dishes d ON d.id = c.dish_id
-           JOIN restaurants r ON r.id = c.restaurant_id
-           WHERE c.user_id = ? ORDER BY c.created_at, c.id""",
-        (user.id,),
+        """SELECT c.*, d.*, r.name AS restaurant_name, r.city, r.lat, r.lng, r.is_open,
+                  m.name AS member_name, m.diet AS member_diet, m.allergens AS member_allergens
+           FROM (
+               SELECT id AS item_id, dish_id, quantity, created_at AS added_at, NULL AS member_id
+               FROM cart_items WHERE user_id = ?1
+               UNION ALL
+               SELECT i.id, i.dish_id, i.quantity, i.created_at, i.member_id
+               FROM group_items i JOIN group_orders g ON g.code = i.code
+               WHERE g.host_id = ?1 AND g.status = 'open' AND g.expires_at > ?2
+           ) c JOIN dishes d ON d.id = c.dish_id
+           JOIN restaurants r ON r.id = d.restaurant_id
+           LEFT JOIN users m ON m.id = c.member_id
+           ORDER BY c.member_id IS NOT NULL, c.added_at, c.item_id""",
+        (user.id, iso(utcnow())),
     )).fetchall()
     items, warnings = [], []
     for row in rows:
@@ -353,9 +380,10 @@ async def _load_cart(db: aiosqlite.Connection, user: User) -> tuple[Cart, list[a
             item_id=row["item_id"], dish_id=row["id"], name=row["name"], veg_type=row["veg_type"],
             allergens=json.loads(row["allergens"]), price=row["price"], quantity=row["quantity"],
             subtotal=round(row["price"] * row["quantity"], 2),
+            added_by=display_name(row["member_name"]) if row["member_id"] else None,
         ))
         # Only possible when the profile changed after the dish was added.
-        if reason := blocked_reason(row, user):
+        if reason := _row_blocked_reason(row, user):
             warnings.append(f"{row['name']}: {reason}")
     if rows and not rows[0]["is_open"]:
         warnings.append(f"{rows[0]['restaurant_name']} is closed and cannot take orders")
@@ -377,35 +405,58 @@ async def add_to_cart(user: User, dish_id: str, quantity: int = 1) -> Cart:
     if not 1 <= quantity <= config.MAX_QUANTITY:
         raise ServiceError("INVALID_QUANTITY", f"Quantity must be 1 to {config.MAX_QUANTITY}")
     async with transaction() as db:
-        dish = await _dish_row(db, dish_id)
-        ok, reason = check_diet_compatibility(dish["veg_type"], bool(dish["jain_friendly"]), user.diet)
-        if not ok:
-            raise ServiceError("DIET_CONFLICT", f"Cannot add {dish['name']}. {reason}")
-        ok, reason = check_allergens(json.loads(dish["allergens"]), user.allergens)
-        if not ok:
-            raise ServiceError("ALLERGEN_CONFLICT", f"Cannot add {dish['name']}. {reason}")
-        if not dish["is_open"]:
-            raise ServiceError(
-                "RESTAURANT_CLOSED", f"{dish['restaurant_name']} is closed and cannot take orders"
-            )
-        cart, _ = await _load_cart(db, user)
-        if cart.items and cart.restaurant_id != dish["restaurant_id"]:
-            raise ServiceError(
-                "DIFFERENT_RESTAURANT",
-                f"The cart has items from {cart.restaurant_name}. An order comes from one "
-                f"restaurant: clear the cart first to order from {dish['restaurant_name']}",
-            )
-        current = next((i.quantity for i in cart.items if i.dish_id == dish_id), 0)
-        if current + quantity > config.MAX_QUANTITY:
-            raise ServiceError(
-                "INVALID_QUANTITY", f"At most {config.MAX_QUANTITY} of one dish per order"
-            )
-        await db.execute(
-            """INSERT INTO cart_items (id, user_id, dish_id, restaurant_id, quantity, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)
-               ON CONFLICT(user_id, dish_id) DO UPDATE SET quantity = quantity + excluded.quantity""",
-            (str(uuid.uuid4()), user.id, dish_id, dish["restaurant_id"], quantity, iso(utcnow())),
+        await _add(db, user, dish_id, quantity)
+        return (await _load_cart(db, user))[0]
+
+
+def check_addable(dish: aiosqlite.Row, user: User) -> None:
+    """Refuse a dish that breaks this user's diet or allergens, or whose restaurant is closed."""
+    ok, reason = check_diet_compatibility(dish["veg_type"], bool(dish["jain_friendly"]), user.diet)
+    if not ok:
+        raise ServiceError("DIET_CONFLICT", f"Cannot add {dish['name']}. {reason}")
+    ok, reason = check_allergens(json.loads(dish["allergens"]), user.allergens)
+    if not ok:
+        raise ServiceError("ALLERGEN_CONFLICT", f"Cannot add {dish['name']}. {reason}")
+    if not dish["is_open"]:
+        raise ServiceError(
+            "RESTAURANT_CLOSED", f"{dish['restaurant_name']} is closed and cannot take orders"
         )
+
+
+async def _add(db: aiosqlite.Connection, user: User, dish_id: str, quantity: int) -> None:
+    dish = await _dish_row(db, dish_id)
+    check_addable(dish, user)
+    cart, _ = await _load_cart(db, user)
+    if cart.items and cart.restaurant_id != dish["restaurant_id"]:
+        raise ServiceError(
+            "DIFFERENT_RESTAURANT",
+            f"The cart has items from {cart.restaurant_name}. An order comes from one "
+            f"restaurant: clear the cart first to order from {dish['restaurant_name']}",
+        )
+    current = next((i.quantity for i in cart.items if i.dish_id == dish_id and not i.added_by), 0)
+    if current + quantity > config.MAX_QUANTITY:
+        raise ServiceError("INVALID_QUANTITY", f"At most {config.MAX_QUANTITY} of one dish per order")
+    await db.execute(
+        """INSERT INTO cart_items (id, user_id, dish_id, restaurant_id, quantity, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, dish_id) DO UPDATE SET quantity = quantity + excluded.quantity""",
+        (str(uuid.uuid4()), user.id, dish_id, dish["restaurant_id"], quantity, iso(utcnow())),
+    )
+
+
+async def swap_item(user: User, dish_id: str, new_dish_id: str) -> Cart:
+    """Replace a dish, keeping its quantity. If the new dish is refused, nothing changes."""
+    if dish_id == new_dish_id:
+        raise ServiceError("SAME_DISH", "That is the dish already in the cart. Pick another one")
+    async with transaction() as db:
+        row = await (await db.execute(
+            "SELECT id, quantity FROM cart_items WHERE user_id = ? AND dish_id = ?",
+            (user.id, dish_id),
+        )).fetchone()
+        if not row:
+            raise ServiceError("ITEM_NOT_FOUND", f"{dish_id} is not in the cart", 404)
+        await db.execute("DELETE FROM cart_items WHERE id = ?", (row["id"],))
+        await _add(db, user, new_dish_id, row["quantity"])
         return (await _load_cart(db, user))[0]
 
 
@@ -426,14 +477,31 @@ async def set_quantity(
             cursor = await db.execute(
                 f"DELETE FROM cart_items WHERE {column} = ? AND user_id = ?", (key, user.id)
             )
+        if not cursor.rowcount and (item_id or not quantity):
+            # Not the user's own dish. A host may also change or remove what a friend added.
+            mine = f"{column} = ? AND code IN (SELECT code FROM group_orders WHERE host_id = ? AND status = 'open')"
+            cursor = await (
+                db.execute(f"UPDATE group_items SET quantity = ? WHERE {mine}", (quantity, key, user.id))
+                if quantity else db.execute(f"DELETE FROM group_items WHERE {mine}", (key, user.id))
+            )
         if not cursor.rowcount:
             raise ServiceError("ITEM_NOT_FOUND", f"{key} is not in the cart", 404)
         return (await _load_cart(db, user))[0]
 
 
+async def end_group(db: aiosqlite.Connection, host_id: str, order_id: str | None = None) -> None:
+    """Close the host's open group. Friends' dishes stay on record but leave the cart."""
+    await db.execute(
+        "UPDATE group_orders SET status = ?, order_id = ? WHERE host_id = ? AND status = 'open'",
+        ("ordered" if order_id else "closed", order_id, host_id),
+    )
+
+
 async def clear_cart(user: User) -> Cart:
-    async with connect() as db:
+    """Empty the cart. That includes friends' dishes, so it also ends a group order."""
+    async with transaction() as db:
         await db.execute("DELETE FROM cart_items WHERE user_id = ?", (user.id,))
+        await end_group(db, user.id)
         return (await _load_cart(db, user))[0]
 
 
@@ -449,7 +517,7 @@ def _check_orderable(cart: Cart, rows: list[aiosqlite.Row], user: User) -> None:
             "RESTAURANT_CLOSED", f"{cart.restaurant_name} is closed and cannot take orders"
         )
     for row in rows:
-        if reason := blocked_reason(row, user):
+        if reason := _row_blocked_reason(row, user):
             raise ServiceError("UNSAFE_ITEM", f"Remove {row['name']} first. {reason}")
 
 
@@ -489,6 +557,7 @@ async def preview_order(user: User) -> OrderPreview:
     return OrderPreview(
         confirmation_id=confirmation_id, restaurant_id=cart.restaurant_id,
         restaurant_name=cart.restaurant_name, items=cart.items, total=cart.total,
+        delivery_address=user.address or f"{user.city} (city centre)",
         estimated_delivery=_cart_eta(rows, user), warnings=warnings, expires_at=expires_at, **flags,
     )
 
@@ -506,8 +575,14 @@ async def pending_confirmation(user: User) -> dict | None:
     return dict(row) if row and cart.items else None
 
 
-async def place_order(user: User, confirmation_id: str) -> Order:
-    """Turn a confirmed preview into an order, exactly once."""
+async def place_order(
+    user: User, confirmation_id: str, confirm_high_value: bool = False
+) -> Order:
+    """Turn a confirmed preview into an order, exactly once.
+
+    Above ₹2,000 the first attempt is refused, so the caller has to go back to the user. The
+    refusal does not use up the confirmation.
+    """
     async with transaction() as db:
         confirmation = await (await db.execute(
             "SELECT * FROM confirmations WHERE id = ? AND user_id = ?", (confirmation_id, user.id)
@@ -525,20 +600,26 @@ async def place_order(user: User, confirmation_id: str) -> Order:
         _check_orderable(cart, rows, user)
         if _snapshot(cart) != confirmation["cart_snapshot"]:
             raise ServiceError("CART_CHANGED", "The cart changed after the preview. Preview again")
+        if cart.total > config.HIGH_VALUE_LIMIT and not confirm_high_value:
+            raise ServiceError(
+                "HIGH_VALUE_CONFIRMATION_REQUIRED",
+                f"The total of ₹{cart.total:,.0f} is above ₹{config.HIGH_VALUE_LIMIT:,}. Ask the "
+                "user again. Only if they agree to this amount, repeat with confirm_high_value=true",
+            )
 
         order_id = f"ord_{uuid.uuid4().hex[:12]}"
         placed_at = iso(now)
         await db.execute("UPDATE confirmations SET used = 1 WHERE id = ?", (confirmation_id,))
         await db.execute(
             """INSERT INTO orders (id, user_id, confirmation_id, restaurant_id, items, total,
-                                   timeline, eta_minutes, delivery_lat, delivery_lng,
-                                   created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                   timeline, eta_minutes, delivery_address, delivery_lat,
+                                   delivery_lng, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 order_id, user.id, confirmation_id, cart.restaurant_id,
                 json.dumps([i.model_dump() for i in cart.items]), cart.total,
                 json.dumps([{"status": "PLACED", "at": placed_at}]), _cart_eta(rows, user),
-                user.address_lat, user.address_lng, placed_at, placed_at,
+                user.address, user.address_lat, user.address_lng, placed_at, placed_at,
             ),
         )
         await db.executemany(
@@ -548,10 +629,11 @@ async def place_order(user: User, confirmation_id: str) -> Order:
             [
                 (str(uuid.uuid4()), user.id, order_id, i.dish_id, i.name, cart.restaurant_id,
                  cart.restaurant_name, i.quantity, placed_at)
-                for i in cart.items
+                for i in cart.items if not i.added_by  # a friend's taste is not this user's
             ],
         )
         await db.execute("DELETE FROM cart_items WHERE user_id = ?", (user.id,))
+        await end_group(db, user.id, order_id)
         return await _get_order(db, user, order_id)
 
 

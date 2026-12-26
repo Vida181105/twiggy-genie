@@ -64,6 +64,7 @@ class ProfileFields(BaseModel):
     diet: Diet = "nonveg"
     allergens: AllergenList = []
     budget: float = Field(default=config.DEFAULT_BUDGET, gt=0, le=100_000)
+    address: str | None = Field(default=None, max_length=300)
     address_lat: float | None = Field(default=None, ge=-90, le=90)
     address_lng: float | None = Field(default=None, ge=-180, le=180)
 
@@ -84,6 +85,7 @@ class ProfileUpdate(BaseModel):
     diet: Diet | None = None
     allergens: AllergenList | None = None
     budget: float | None = Field(default=None, gt=0, le=100_000)
+    address: str | None = Field(default=None, max_length=300)
     address_lat: float | None = Field(default=None, ge=-90, le=90)
     address_lng: float | None = Field(default=None, ge=-180, le=180)
 
@@ -106,6 +108,18 @@ class CartUpdate(BaseModel):
 
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
+    confirm_high_value: bool = False
+
+
+class GuestJoin(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    diet: Diet
+    allergens: AllergenList = []
+
+
+class GroupItemUpdate(BaseModel):
+    dish_id: str
+    quantity: int = Field(ge=0, le=config.MAX_QUANTITY, description="0 removes the item")
 
 
 class ChatMessage(BaseModel):
@@ -113,9 +127,17 @@ class ChatMessage(BaseModel):
     content: str = Field(max_length=20_000)
 
 
+class Weather(BaseModel):
+    """Read by the browser. Closed types, so it cannot carry text into the prompt."""
+
+    temperature: int = Field(ge=-60, le=60, description="Degrees Celsius")
+    condition: Literal["clear", "cloudy", "foggy", "rainy", "stormy"]
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[ChatMessage] = Field(default=[], max_length=200)
+    weather: Weather | None = None
 
 
 # --- Responses --------------------------------------------------------------------------
@@ -129,6 +151,7 @@ class User(BaseModel):
     diet: str
     allergens: list[str]
     default_budget: float
+    address: str
     address_lat: float
     address_lng: float
 
@@ -211,6 +234,7 @@ class CartItem(BaseModel):
     price: float
     quantity: int
     subtotal: float
+    added_by: str | None = Field(default=None, description="Friend who added it to a group order")
 
 
 class Cart(BaseModel):
@@ -219,6 +243,32 @@ class Cart(BaseModel):
     items: list[CartItem]
     total: float
     warnings: list[str] = []
+
+
+class GroupInvite(BaseModel):
+    """What anyone with the link may see before joining."""
+
+    code: str
+    host_name: str
+    restaurant_id: str
+    restaurant_name: str
+    status: Literal["open", "ordered", "closed"]
+
+
+class GroupItem(BaseModel):
+    dish_id: str
+    name: str
+    quantity: int
+    subtotal: float
+    added_by: str
+    mine: bool
+
+
+class Group(GroupInvite):
+    is_host: bool
+    items: list[GroupItem]
+    total: float
+    order_status: OrderStatus | None = None
 
 
 class OrderPreview(BaseModel):
@@ -230,6 +280,7 @@ class OrderPreview(BaseModel):
     estimated_delivery: int = Field(description="Minutes until delivery")
     above_budget_warning: bool = Field(description="Total is above ₹2,000: ask the user again")
     above_default_budget: bool = Field(description="Total is above the user's usual budget")
+    delivery_address: str = Field(description="From the profile. No tool can change it")
     warnings: list[str]
     expires_at: str
     next_step: str = "Show this to the user and call place_order only after they say yes."
@@ -248,6 +299,7 @@ class Order(BaseModel):
     items: list[CartItem]
     total: float
     eta_minutes: int
+    delivery_address: str
     delivery_lat: float
     delivery_lng: float
     timeline: list[TimelineEntry]

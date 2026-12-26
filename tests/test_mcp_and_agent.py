@@ -250,6 +250,20 @@ async def test_high_value_warning_is_added_when_the_model_forgets(user, script):
     assert "₹2,000" in text
 
 
+async def test_high_value_order_needs_a_warning_before_the_yes(user, script):
+    client = await user()
+    await client.post("/api/cart/add", json={"dish_id": "D0001", "quantity": 6})
+    await client.post("/api/cart/preview")
+    script()  # code handles every step
+    history = [{"role": "user", "content": "six dosas"},
+               {"role": "assistant", "content": "Within your ₹2,000 budget. Shall I place this order?"}]  # not a warning
+    text, (first,), _ = await chat(client, "yes", history)
+    assert not first["ok"] and "₹2,000" in text and await orders(client) == []
+    history += [{"role": "user", "content": "yes"}, {"role": "assistant", "content": text}]
+    _, (second,), _ = await chat(client, "yes", history)
+    assert second["ok"] and len(await orders(client)) == 1
+
+
 async def test_follow_ups_see_recent_dishes_and_past_orders(user, script):
     client = await user()
     script([("search_dishes", {"q": "masala dosa"})], "Options...")

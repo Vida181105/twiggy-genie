@@ -1,8 +1,11 @@
 """Restaurants, menus, cart and orders. Every route requires a bearer token."""
 
+import asyncio
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
+from sse_starlette.sse import EventSourceResponse
 
 from backend import services
 from backend.auth import CurrentUser
@@ -24,10 +27,12 @@ async def list_restaurants(
     max_price_band: Annotated[int | None, Query(ge=1, le=4)] = None,
     is_open: bool = True,
     q: str | None = None,
+    max_eta_minutes: Annotated[int | None, Query(gt=0)] = None,
 ) -> list[Restaurant]:
     result = await services.search_restaurants(
         user, city=parse_city(city), cuisine=cuisine, veg_only=veg_only, min_rating=min_rating,
         max_price_band=max_price_band, is_open=is_open, q=q,
+        max_eta_minutes=max_eta_minutes,
     )
     return result.restaurants
 
@@ -85,7 +90,7 @@ async def clear_cart(user: CurrentUser) -> Cart:
 
 @router.post("/orders", status_code=201)
 async def place_order(body: PlaceOrderRequest, user: CurrentUser) -> Order:
-    return await services.place_order(user, body.confirmation_id)
+    return await services.place_order(user, body.confirmation_id, body.confirm_high_value)
 
 
 @router.get("/orders")
@@ -96,6 +101,24 @@ async def list_orders(user: CurrentUser) -> list[Order]:
 @router.get("/orders/{order_id}")
 async def get_order(order_id: str, user: CurrentUser) -> Order:
     return await services.get_order(user, order_id)
+
+
+@router.get("/orders/{order_id}/events")
+async def order_events(order_id: str, user: CurrentUser) -> EventSourceResponse:
+    """Push the order each time its status changes, until it is delivered or cancelled."""
+    order = await services.get_order(user, order_id)  # a missing order is a 404, not a stream
+
+    async def events() -> AsyncIterator[dict[str, str]]:
+        current = order
+        yield {"data": current.model_dump_json()}
+        while current.status not in ("DELIVERED", "CANCELLED"):
+            await asyncio.sleep(1)
+            latest = await services.get_order(user, order_id)
+            if latest.status != current.status:
+                yield {"data": latest.model_dump_json()}
+            current = latest
+
+    return EventSourceResponse(events(), headers={"X-Accel-Buffering": "no"})
 
 
 @router.post("/orders/{order_id}/cancel")

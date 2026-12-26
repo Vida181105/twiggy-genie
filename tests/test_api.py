@@ -240,6 +240,47 @@ async def test_order_needs_a_valid_confirmation(user):
     assert (await client.get("/api/cart")).json()["items"] == []
 
 
+async def test_orders_above_the_limit_need_a_second_yes(user):
+    client = await user(budget=5000)
+    await add(client, "D0001", 6)  # ₹2,058
+    body = {"confirmation_id": (await preview(client))["confirmation_id"]}
+    refused = await client.post("/api/orders", json=body)
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "HIGH_VALUE_CONFIRMATION_REQUIRED"
+    assert (await client.get("/api/orders")).json() == []
+    placed = await client.post("/api/orders", json={**body, "confirm_high_value": True})
+    assert placed.status_code == 201
+
+
+async def test_address_is_saved_and_used(anon):
+    body = {**SIGNUP, "address": "12 MG Road", "address_lat": 18.53, "address_lng": 73.85, "allergens": []}
+    token = (await anon.post("/api/auth/signup", json=body)).json()["token"]
+    anon.headers["Authorization"] = f"Bearer {token}"
+    assert (await anon.get("/api/auth/me")).json()["address"] == "12 MG Road"
+    await add(anon, find_dish(jain_friendly=True)["id"])
+    assert (await preview(anon))["delivery_address"] == "12 MG Road"
+    moved = (await anon.put("/api/auth/profile", json={"city": "Delhi"})).json()
+    assert moved["address"] == ""
+
+
+async def test_restaurants_filter_by_eta(user):
+    client = await user()
+    params = {"city": "Bengaluru", "max_eta_minutes": 30}
+    everything = (await client.get("/api/restaurants", params={"city": "Bengaluru"})).json()
+    found = (await client.get("/api/restaurants", params=params)).json()
+    assert 0 < len(found) < len(everything) and all(r["eta_minutes"] <= 30 for r in found)
+
+
+async def test_status_changes_are_pushed(user, monkeypatch):
+    client = await user()
+    placed = await order(client)
+    monkeypatch.setattr(config, "SIMULATOR_SPEED", 100)
+    response = await client.get(f"/api/orders/{placed['id']}/events")
+    pushed = [json.loads(x[5:])["status"] for x in response.text.splitlines() if x.startswith("data:")]
+    assert pushed[-1] == "DELIVERED" and len(pushed) == len(set(pushed)) > 1
+    assert (await (await user()).get(f"/api/orders/{placed['id']}/events")).status_code == 404
+
+
 async def test_concurrent_placement_creates_one_order(user):
     client = await user()
     await add(client, "D0001")

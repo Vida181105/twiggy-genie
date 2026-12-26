@@ -21,7 +21,7 @@ from backend.mcp_server import AuthenticatedMCP, mcp
 from backend.models import ChatRequest
 from backend.order_simulator import run_simulator
 from backend.ratelimit import check_rate
-from backend.routes import auth_routes, commerce_routes, eval_routes
+from backend.routes import auth_routes, commerce_routes, eval_routes, group_routes
 from backend.services import ServiceError
 
 logging.basicConfig(level=logging.INFO)
@@ -49,7 +49,7 @@ app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
     expose_headers=["Mcp-Session-Id"],
 )
-for module in (auth_routes, commerce_routes, eval_routes):
+for module in (auth_routes, commerce_routes, eval_routes, group_routes):
     app.include_router(module.router)
 
 _mcp_app = AuthenticatedMCP()
@@ -80,7 +80,7 @@ async def chat(body: ChatRequest, request: Request, user: CurrentUser) -> EventS
 
     async def events() -> AsyncIterator[dict[str, str]]:
         history = [m.model_dump() for m in body.history]
-        async for event in genie.stream(user, token, body.message, history):
+        async for event in genie.stream(user, token, body.message, history, body.weather):
             yield {"data": json.dumps(event, ensure_ascii=False)}
 
     return EventSourceResponse(events(), headers={"X-Accel-Buffering": "no"})
