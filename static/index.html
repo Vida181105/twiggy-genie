@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Twiggy Genie: food ordering by chat</title>
+  <meta name="description" content="Tell Genie what you feel like eating. It respects your diet, allergies and budget, and never orders without asking.">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='88'>🧞</text></svg>">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.2/dist/purify.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+  <style type="text/tailwindcss">
+    @utility btn { @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
+    @layer components {
+      .field { @apply w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25; }
+      .btn-main { @apply btn bg-emerald-500 text-slate-950 hover:bg-emerald-400; }
+      .btn-quiet { @apply btn border border-slate-700 bg-slate-800 text-slate-200 hover:border-slate-600 hover:bg-slate-700; }
+      .chip { @apply cursor-pointer rounded-full border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-300 transition hover:border-emerald-500/60 hover:text-white; }
+      .chip-on { @apply border-emerald-500 bg-emerald-500/15 text-emerald-300; }
+      .step { @apply flex size-7 cursor-pointer items-center justify-center rounded-lg bg-slate-700 text-slate-200 hover:bg-slate-600; }
+    }
+  </style>
+  <style>
+    [x-cloak] { display: none !important; }
+    body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    :focus-visible { outline: 2px solid #10b981; outline-offset: 2px; }
+    .rise { animation: rise .28s ease-out both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+    .dot { animation: blink 1.2s infinite; } .dot:nth-child(2) { animation-delay: .2s; } .dot:nth-child(3) { animation-delay: .4s; }
+    @keyframes blink { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+    .md > * + * { margin-top: .6rem; } .md ul { list-style: disc; } .md ol { list-style: decimal; }
+    .md ul, .md ol { padding-left: 1.2rem; } .md li + li { margin-top: .3rem; } .md strong { color: #fff; }
+    .thin { scrollbar-width: thin; scrollbar-color: #334155 transparent; }
+    @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body class="h-dvh overflow-hidden bg-slate-900 text-slate-200" x-data="genie()" x-cloak>
+
+<!-- Sign in -->
+<template x-if="!user">
+  <main class="thin h-full overflow-y-auto">
+    <div class="mx-auto flex min-h-full max-w-5xl flex-col justify-center gap-10 px-5 py-10 lg:flex-row lg:items-center">
+      <section class="lg:w-1/2">
+        <p class="text-5xl">🧞</p>
+        <h1 class="mt-4 text-4xl font-bold tracking-tight text-white sm:text-5xl">Your food wish,<br><span class="text-emerald-400">handled carefully.</span></h1>
+        <p class="mt-4 max-w-md text-lg text-slate-400">Tell Genie what you feel like eating. It sticks to your diet, allergies and budget, and never orders without your yes.</p>
+        <button class="btn-quiet mt-6" @click="demo()" :disabled="busy">Try it with a demo account</button>
+        <p class="mt-2 text-sm text-slate-500">Vegetarian, peanut allergy, Bengaluru, ₹500 budget</p>
+      </section>
+
+      <form class="rise rounded-2xl border border-slate-800 bg-slate-800/40 p-6 lg:w-1/2" @submit.prevent="signIn()">
+        <div class="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-900 p-1">
+          <button type="button" class="cursor-pointer rounded-lg py-2 text-sm font-semibold transition" :class="mode === 'signup' ? 'bg-slate-700 text-white' : 'text-slate-400'" @click="mode = 'signup'; error = ''">Create account</button>
+          <button type="button" class="cursor-pointer rounded-lg py-2 text-sm font-semibold transition" :class="mode === 'login' ? 'bg-slate-700 text-white' : 'text-slate-400'" @click="mode = 'login'; error = ''">Log in</button>
+        </div>
+        <div class="space-y-4">
+          <label class="block" x-show="mode === 'signup'"><span class="mb-1 block text-sm text-slate-400">Name</span><input class="field" x-model="form.name" autocomplete="name"></label>
+          <label class="block"><span class="mb-1 block text-sm text-slate-400">Email</span><input class="field" type="email" required x-model="form.email" autocomplete="email"></label>
+          <label class="block"><span class="mb-1 block text-sm text-slate-400">Password</span><input class="field" type="password" required :minlength="mode === 'signup' ? 8 : 1" x-model="form.password" :autocomplete="mode === 'signup' ? 'new-password' : 'current-password'"></label>
+          <div x-show="mode === 'signup'" class="space-y-4">
+            <fieldset><legend class="mb-2 text-sm text-slate-400">Diet</legend>
+              <div class="flex flex-wrap gap-2"><template x-for="d in diets" :key="d.id"><button type="button" class="chip" :class="form.diet === d.id && 'chip-on'" :aria-pressed="form.diet === d.id" @click="form.diet = d.id" x-text="d.label"></button></template></div></fieldset>
+            <fieldset><legend class="mb-2 text-sm text-slate-400">Allergies</legend>
+              <div class="flex flex-wrap gap-2"><template x-for="a in allergens" :key="a"><button type="button" class="chip" :class="form.allergens.includes(a) && 'chip-on'" :aria-pressed="form.allergens.includes(a)" @click="toggle(form.allergens, a)" x-text="nice(a)"></button></template></div></fieldset>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block"><span class="mb-1 block text-sm text-slate-400">City</span><select class="field" x-model="form.city"><template x-for="c in cities" :key="c"><option x-text="c" :value="c"></option></template></select></label>
+              <label class="block"><span class="mb-1 block text-sm text-slate-400">Usual budget (₹)</span><input class="field" type="number" min="1" max="100000" x-model.number="form.budget"></label>
+            </div>
+          </div>
+        </div>
+        <p class="mt-4 text-sm text-rose-400" role="alert" x-show="error" x-text="error"></p>
+        <button class="btn-main mt-5 w-full" :disabled="busy" x-text="mode === 'signup' ? 'Create account' : 'Log in'"></button>
+      </form>
+    </div>
+  </main>
+</template>
+
+<!-- App -->
+<template x-if="user">
+  <div class="flex h-full flex-col">
+    <header class="flex items-center gap-1 border-b border-slate-800 px-3 py-3 whitespace-nowrap sm:gap-3 sm:px-4">
+      <span class="text-2xl">🧞</span>
+      <span class="text-lg font-bold text-white"><span class="hidden sm:inline">Twiggy</span> <span class="text-emerald-400">Genie</span></span>
+      <button class="ml-auto hidden cursor-pointer items-center gap-2 rounded-xl px-3 py-1.5 text-sm text-slate-400 transition hover:bg-slate-800 hover:text-slate-200 sm:flex" @click="openProfile()" title="Edit profile">
+        <span class="text-slate-200" x-text="user.name || user.email"></span>
+        <span x-text="[user.city, dietLabel(user.diet), user.allergens.length ? 'no ' + user.allergens.map(nice).join(', ').toLowerCase() : ''].filter(Boolean).join(' · ')"></span>
+      </button>
+      <button class="ml-auto rounded-xl px-3 py-1.5 text-sm text-slate-400 sm:hidden" @click="openProfile()">Profile</button>
+      <button class="cursor-pointer rounded-xl px-3 py-1.5 text-sm text-slate-400 hover:bg-slate-800 hover:text-white" @click="newChat()">New chat</button>
+      <button class="cursor-pointer rounded-xl px-3 py-1.5 text-sm text-slate-400 hover:bg-slate-800 hover:text-white" @click="logout()">Log out</button>
+    </header>
+
+    <div class="flex min-h-0 flex-1">
+      <!-- Chat -->
+      <section class="flex min-w-0 flex-1 flex-col">
+        <div class="thin flex-1 overflow-y-auto px-4 py-6" x-ref="scroll" aria-live="polite">
+          <div class="mx-auto max-w-2xl space-y-4">
+            <div class="rise pt-6" x-show="!messages.length">
+              <h2 class="text-2xl font-bold text-white" x-text="'Hi' + (user.name ? ' ' + user.name.split(' ')[0] : '') + ', what are you hungry for?'"></h2>
+              <p class="mt-1 text-slate-400" x-show="usual" x-text="'Your usual? ' + usual"></p>
+              <div class="mt-5 flex flex-wrap gap-2">
+                <template x-for="s in suggestions()" :key="s"><button class="chip" @click="send(s)" x-text="s"></button></template>
+              </div>
+            </div>
+
+            <template x-for="m in messages" :key="m.id">
+              <div class="rise">
+                <div x-show="m.role === 'user'" class="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-emerald-600 px-4 py-2.5 whitespace-pre-wrap text-white" x-text="m.text"></div>
+                <div x-show="m.role === 'status'" class="mx-auto w-fit rounded-full border border-slate-700 bg-slate-800 px-4 py-1.5 text-sm text-slate-300" x-text="m.text"></div>
+
+                <div x-show="m.role === 'assistant'" class="space-y-2">
+                  <template x-for="p in m.parts" :key="p.id">
+                    <div>
+                      <template x-if="p.type === 'text'">
+                        <div class="md max-w-[92%] rounded-2xl rounded-bl-md bg-slate-800 px-4 py-3 leading-relaxed" x-html="markdown(p.text)"></div>
+                      </template>
+                      <template x-if="p.type === 'tool'">
+                        <div class="max-w-[92%] overflow-hidden rounded-xl border bg-slate-900/60 text-sm" :class="p.ok === false ? 'border-amber-500/40' : 'border-slate-700/80'">
+                          <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-slate-800/60" @click="p.open = !p.open" :aria-expanded="p.open">
+                            <span x-text="icon(p.name)"></span>
+                            <code class="text-xs text-emerald-300" x-text="p.name"></code>
+                            <span class="min-w-0 flex-1 truncate" :class="p.ok === false ? 'text-amber-300' : 'text-slate-400'" x-text="summary(p)"></span>
+                            <span class="text-slate-500 transition" :class="p.open && 'rotate-180'" x-text="p.ok === undefined ? '' : '▾'"></span>
+                            <span x-show="p.ok === undefined" class="size-3.5 animate-spin rounded-full border-2 border-slate-600 border-t-emerald-400"></span>
+                          </button>
+                          <div x-show="p.open" class="border-t border-slate-800 px-3 py-2">
+                            <p class="text-xs text-slate-500">Input</p>
+                            <pre class="thin overflow-x-auto text-xs text-slate-300" x-text="JSON.stringify(p.args, null, 1)"></pre>
+                            <p class="mt-2 text-xs text-slate-500">Result</p>
+                            <pre class="thin max-h-56 overflow-auto text-xs text-slate-300" x-text="JSON.stringify(p.result, null, 1)"></pre>
+                          </div>
+                          <div x-show="dishesOf(p).length" class="thin flex gap-2 overflow-x-auto border-t border-slate-800 p-2">
+                            <template x-for="d in dishesOf(p)" :key="d.id">
+                              <div class="flex w-44 shrink-0 flex-col rounded-lg bg-slate-800 p-2.5">
+                                <p class="flex items-start gap-1.5 leading-snug font-semibold text-slate-100"><span class="mt-1 size-2.5 shrink-0 rounded-full" :class="{ veg: 'bg-emerald-500', egg: 'bg-amber-400', nonveg: 'bg-rose-500' }[d.veg_type]" :title="d.veg_type"></span><span x-text="d.name"></span></p>
+                                <p class="mt-0.5 truncate text-xs text-slate-400" x-text="d.restaurant_name"></p>
+                                <p class="mt-0.5 text-xs text-slate-400" x-text="`★ ${d.rating} · ${d.eta_minutes} min`"></p>
+                                <div class="mt-auto flex items-center justify-between pt-2"><span class="font-semibold" x-text="rupees(d.price)"></span>
+                                  <button class="cursor-pointer rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30" @click="add(d)" :aria-label="'Add ' + d.name">Add</button></div>
+                              </div>
+                            </template>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                  <div x-show="m.streaming && !m.parts.some(p => p.type === 'text')" class="flex w-fit gap-1 rounded-2xl bg-slate-800 px-4 py-3.5" aria-label="Genie is thinking"><i class="dot size-1.5 rounded-full bg-slate-300"></i><i class="dot size-1.5 rounded-full bg-slate-300"></i><i class="dot size-1.5 rounded-full bg-slate-300"></i></div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <form class="border-t border-slate-800 px-4 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))]" @submit.prevent="send()">
+          <div class="mx-auto flex max-w-2xl gap-2">
+            <input class="field flex-1" x-model="draft" x-ref="input" maxlength="2000" :placeholder="listening ? 'Listening…' : 'Spicy veg under ₹300, in 30 minutes'" aria-label="Message Genie">
+            <button type="button" x-show="canListen" class="btn-quiet px-3" :class="listening && 'border-rose-500 text-rose-300'" @click="listen()" :aria-label="listening ? 'Stop listening' : 'Speak your order'">🎙️</button>
+            <button class="btn-main" :disabled="busy || !draft.trim()">Send</button>
+          </div>
+          <button type="button" class="btn-quiet mx-auto mt-2 w-full max-w-2xl lg:hidden" @click="sheet = true" x-show="cart.items.length || order"><span x-text="cart.items.length ? `View cart · ${count()} ${count() === 1 ? 'item' : 'items'} · ${rupees(cart.total)}` : 'View your order'"></span></button>
+        </form>
+      </section>
+
+      <!-- Cart: side panel on desktop, bottom sheet on mobile -->
+      <div class="fixed inset-0 z-10 bg-black/60 lg:hidden" x-show="sheet" x-transition.opacity @click="sheet = false"></div>
+      <aside class="thin fixed inset-x-0 bottom-0 z-20 max-h-[82dvh] overflow-y-auto rounded-t-3xl border-t border-slate-700 bg-slate-900 p-5 transition duration-300 lg:static lg:max-h-none lg:w-96 lg:translate-y-0 lg:rounded-none lg:border-t-0 lg:border-l lg:border-slate-800 lg:visible" :class="sheet ? 'translate-y-0' : 'invisible translate-y-full'" aria-label="Cart">
+        <!-- Order tracking -->
+        <section x-show="order" class="mb-6 rounded-2xl border border-slate-700 bg-slate-800/60 p-4">
+          <template x-if="order">
+            <div>
+              <div class="flex items-start justify-between gap-2"><div><h2 class="font-bold text-white" x-text="order.status === 'CANCELLED' ? 'Order cancelled' : statusText[order.status]"></h2><p class="text-sm text-slate-400" x-text="`${order.restaurant_name} · ${rupees(order.total)}`"></p></div>
+                <button class="cursor-pointer text-slate-500 hover:text-white" x-show="finished(order)" @click="order = null" aria-label="Dismiss">✕</button></div>
+              <div class="mt-4 flex gap-1.5" x-show="order.status !== 'CANCELLED'" role="progressbar" aria-valuemin="1" aria-valuemax="5" :aria-valuenow="steps.indexOf(order.status) + 1">
+                <template x-for="(s, i) in steps" :key="s"><div class="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-700"><div class="h-full rounded-full bg-emerald-500 transition-all duration-700" :style="`width:${i <= steps.indexOf(order.status) ? 100 : 0}%`"></div></div></template>
+              </div>
+              <ul class="mt-3 space-y-1 text-sm">
+                <template x-for="t in order.timeline" :key="t.status"><li class="flex justify-between text-slate-400"><span x-text="nice(t.status)"></span><time x-text="new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })"></time></li></template>
+              </ul>
+              <button class="mt-3 cursor-pointer text-sm text-rose-300 hover:underline" x-show="['PLACED', 'ACCEPTED'].includes(order.status)" @click="cancelOrder()">Cancel order</button>
+            </div>
+          </template>
+        </section>
+
+        <div class="flex items-baseline justify-between"><h2 class="text-lg font-bold text-white">Your cart</h2><button class="cursor-pointer text-sm text-slate-500 hover:text-white" x-show="cart.items.length" @click="cartCall('DELETE', '/api/cart')">Clear</button></div>
+        <p class="text-sm text-slate-400" x-show="cart.restaurant_name" x-text="cart.restaurant_name"></p>
+        <p class="mt-4 rounded-xl border border-dashed border-slate-700 px-4 py-8 text-center text-sm text-slate-500" x-show="!cart.items.length">Nothing here yet. Ask Genie for something tasty.</p>
+
+        <ul class="mt-4 space-y-3">
+          <template x-for="i in cart.items" :key="i.item_id">
+            <li class="rise flex items-center gap-3">
+              <div class="min-w-0 flex-1"><p class="truncate font-medium text-slate-100" x-text="i.name" :title="i.name"></p><p class="text-sm text-slate-400" x-text="`${rupees(i.price)} each · ${rupees(i.subtotal)}`"></p></div>
+              <div class="flex items-center gap-1.5"><button class="step" @click="setQty(i, i.quantity - 1)" :aria-label="'One less ' + i.name">−</button><span class="w-6 text-center tabular-nums" x-text="i.quantity"></span><button class="step" @click="setQty(i, i.quantity + 1)" :aria-label="'One more ' + i.name">+</button></div>
+              <button class="cursor-pointer text-slate-500 hover:text-rose-300" @click="setQty(i, 0)" :aria-label="'Remove ' + i.name">✕</button>
+            </li>
+          </template>
+        </ul>
+        <template x-for="w in cart.warnings" :key="w"><p class="mt-3 rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-300" x-text="w"></p></template>
+
+        <div x-show="cart.items.length" class="mt-5 border-t border-slate-800 pt-4">
+          <div class="flex justify-between text-lg font-bold text-white"><span>Total</span><span x-text="rupees(cart.total)"></span></div>
+          <button class="btn-quiet mt-4 w-full" x-show="!preview" @click="makePreview()" :disabled="working">Preview order</button>
+          <template x-if="preview">
+            <div class="rise mt-4 rounded-2xl border border-emerald-500/40 bg-emerald-500/5 p-4">
+              <p class="text-sm" x-text="`Arrives in about ${preview.estimated_delivery} minutes, to your address in ${user.city}.`"></p>
+              <p class="mt-2 text-sm text-amber-300" x-show="preview.above_budget_warning">This is above ₹2,000. Please check the total before you order.</p>
+              <p class="mt-2 text-sm text-amber-300" x-show="preview.above_default_budget && !preview.above_budget_warning" x-text="`This is above your usual ${rupees(user.default_budget)}.`"></p>
+              <button class="btn-main mt-4 w-full" @click="placeOrder()" :disabled="working" x-text="`Place order for ${rupees(preview.total)}`"></button>
+            </div>
+          </template>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Profile -->
+    <div class="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4" x-show="profile" x-transition.opacity @click.self="profile = null" @keydown.escape.window="profile = null">
+      <template x-if="profile">
+        <form class="rise w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6" role="dialog" aria-modal="true" aria-label="Profile" @submit.prevent="saveProfile()">
+          <h2 class="text-lg font-bold text-white">Your profile</h2>
+          <div class="flex flex-wrap gap-2"><template x-for="d in diets" :key="d.id"><button type="button" class="chip" :class="profile.diet === d.id && 'chip-on'" :aria-pressed="profile.diet === d.id" @click="profile.diet = d.id" x-text="d.label"></button></template></div>
+          <div><p class="mb-2 text-sm text-slate-400">Allergies</p><div class="flex flex-wrap gap-2"><template x-for="a in allergens" :key="a"><button type="button" class="chip" :class="profile.allergens.includes(a) && 'chip-on'" :aria-pressed="profile.allergens.includes(a)" @click="toggle(profile.allergens, a)" x-text="nice(a)"></button></template></div></div>
+          <div class="grid grid-cols-2 gap-3">
+            <label><span class="mb-1 block text-sm text-slate-400">City</span><select class="field" x-model="profile.city"><template x-for="c in cities" :key="c"><option :value="c" x-text="c" :selected="c === profile.city"></option></template></select></label>
+            <label><span class="mb-1 block text-sm text-slate-400">Usual budget (₹)</span><input class="field" type="number" min="1" max="100000" required x-model.number="profile.budget"></label>
+          </div>
+          <div class="flex gap-2"><button type="button" class="btn-quiet flex-1" @click="profile = null">Cancel</button><button class="btn-main flex-1">Save profile</button></div>
+          <button type="button" class="w-full cursor-pointer text-center text-sm text-slate-400 hover:text-white" @click="copyToken()">Copy my MCP access token (valid 24 hours)</button>
+        </form>
+      </template>
+    </div>
+  </div>
+</template>
+
+<div class="rise fixed top-4 left-1/2 z-40 max-w-[90vw] -translate-x-1/2 rounded-xl border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm text-white shadow-xl" x-show="toast" x-text="toast" role="status"></div>
+
+<script>
+const EMPTY_CART = { items: [], total: 0, warnings: [], restaurant_name: null };
+const CART_TOOLS = ['add_to_cart', 'update_cart_item', 'clear_cart', 'view_cart'];
+let nextId = 1;
+
+function genie() {
+  return {
+    user: null, token: localStorage.getItem('twiggy_token'), mode: 'signup', error: '', busy: false, working: false,
+    form: { name: '', email: '', password: '', diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 },
+    diets: [{ id: 'veg', label: 'Vegetarian' }, { id: 'nonveg', label: 'Non-veg' }, { id: 'jain', label: 'Jain' }, { id: 'eggetarian', label: 'Eggetarian' }],
+    allergens: ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree_nut'],
+    cities: ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'],
+    steps: ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'],
+    statusText: { PLACED: 'Order placed', ACCEPTED: 'Restaurant accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered' },
+    messages: [], draft: '', cart: { ...EMPTY_CART }, preview: null, order: null, usual: null,
+    sheet: false, profile: null, toast: '', listening: false, chat: 0,
+    canListen: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+
+    async init() {
+      if (this.token) await this.enter().catch(() => {});
+      setInterval(() => this.poll(), 3000);
+    },
+
+    // --- Server ---
+    async api(method, path, body) {
+      const response = await fetch(path, {
+        method, body: body && JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', ...(this.token && { Authorization: `Bearer ${this.token}` }) },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401 && this.user) { this.logout(); this.notify('Your session ended. Please log in again.'); }
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Please try again.');
+      return data;
+    },
+
+    // --- Account ---
+    async signIn() {
+      this.busy = true; this.error = '';
+      try {
+        const { email, password } = this.form;
+        const body = this.mode === 'signup' ? { ...this.form, name: this.form.name || null } : { email, password };
+        this.token = (await this.api('POST', `/api/auth/${this.mode}`, body)).token;
+        await this.enter();
+        this.form.password = '';
+      } catch (e) { this.error = e.message; } finally { this.busy = false; }
+    },
+    async demo() {
+      this.busy = true; this.error = '';
+      try {
+        this.token = (await this.api('POST', '/api/eval/token', { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 })).token;
+        await this.enter();
+      } catch (e) { this.error = e.message; } finally { this.busy = false; }
+    },
+    async enter() {
+      try { this.user = await this.api('GET', '/api/auth/me'); }
+      catch (e) { this.token = null; localStorage.removeItem('twiggy_token'); throw e; }
+      if (this.user.name === 'Eval user') this.user.name = 'Demo';
+      localStorage.setItem('twiggy_token', this.token);
+      this.cart = await this.api('GET', '/api/cart');
+      const orders = await this.api('GET', '/api/orders');
+      this.order = orders.find(o => !this.finished(o)) || null;
+      if (orders.length) this.usual = orders[0].items.map(i => i.name).join(', ') + ' from ' + orders[0].restaurant_name;
+    },
+    logout() {
+      localStorage.removeItem('twiggy_token');
+      Object.assign(this, { token: null, user: null, cart: { ...EMPTY_CART }, preview: null, order: null, usual: null, profile: null, sheet: false });
+      this.newChat();
+    },
+    openProfile() { const u = this.user; this.profile = { diet: u.diet, allergens: [...u.allergens], city: u.city, budget: u.default_budget }; },
+    async saveProfile() {
+      try {
+        const name = this.user.name;
+        this.user = { ...await this.api('PUT', '/api/auth/profile', this.profile), name };
+        this.profile = null; this.preview = null;
+        this.cart = await this.api('GET', '/api/cart');
+        this.notify('Profile saved');
+      } catch (e) { this.notify(e.message); }
+    },
+    async copyToken() {
+      try { await navigator.clipboard.writeText(this.token); this.notify('Token copied. Anyone who has it can order as you.'); }
+      catch { this.notify('Your browser blocked copying'); }
+    },
+
+    // --- Chat ---
+    newChat() { this.chat++; this.messages = []; this.busy = false; this.draft = ''; },
+    async send(text) {
+      text = (text ?? this.draft).trim();
+      if (!text || this.busy) return;
+      const chat = this.chat;
+      const history = this.messages.filter(m => m.role !== 'status').slice(-20)
+        .map(m => ({ role: m.role, content: m.role === 'user' ? m.text : m.parts.filter(p => p.type === 'text').map(p => p.text).join('\n') }))
+        .filter(m => m.content);
+      this.draft = ''; this.busy = true;
+      this.messages.push({ id: nextId++, role: 'user', text });
+      this.messages.push({ id: nextId++, role: 'assistant', parts: [], streaming: true });
+      const reply = this.messages.at(-1);
+      this.scroll(true);
+      try {
+        const response = await fetch('/api/chat', {
+          method: 'POST', body: JSON.stringify({ message: text, history }),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+        });
+        if (!response.ok) {
+          if (response.status === 401) { this.logout(); return; }
+          throw new Error((await response.json().catch(() => ({}))).detail || 'Genie could not answer. Please try again.');
+        }
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done || chat !== this.chat) { if (!done) reader.cancel(); break; }
+          buffer += value;
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop();
+          for (const line of lines) if (line.startsWith('data:')) this.receive(reply, JSON.parse(line.slice(5)));
+          this.scroll();
+        }
+      } catch (e) {
+        reply.parts.push({ id: nextId++, type: 'text', text: e instanceof TypeError ? 'The connection dropped. Check your cart, then try again.' : e.message });
+      } finally {
+        reply.streaming = false;
+        if (chat === this.chat) { this.busy = false; this.scroll(); this.$nextTick(() => this.$refs.input?.focus()); }
+      }
+    },
+    receive(reply, event) {
+      const last = reply.parts.at(-1);
+      if (event.type === 'text') {
+        if (last?.type === 'text') last.text += event.content;
+        else if (event.content.trim()) reply.parts.push({ id: nextId++, type: 'text', text: event.content });
+      } else if (event.type === 'tool_call') {
+        reply.parts.push({ id: nextId++, type: 'tool', name: event.name, args: event.args, open: false, ok: undefined, result: null });
+      } else if (event.type === 'tool_result') {
+        const part = reply.parts.findLast(p => p.type === 'tool' && p.name === event.name);
+        part.ok = event.ok; part.result = event.result;
+        if (!event.ok) return;
+        if (CART_TOOLS.includes(event.name)) { this.cart = event.result; if (event.name !== 'view_cart') this.preview = null; }
+        if (event.name === 'preview_order') this.preview = event.result;
+        if (event.name === 'place_order') this.ordered(event.result);
+        if (['track_order', 'cancel_order'].includes(event.name)) this.order = event.result;
+      }
+    },
+    scroll(force) {
+      const box = this.$refs.scroll;
+      if (box && (force || box.scrollHeight - box.scrollTop - box.clientHeight < 250)) this.$nextTick(() => box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }));
+    },
+    listen() {
+      if (this.listening) return this.recognition.stop();
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const recognition = this.recognition = new Recognition();
+      recognition.lang = 'en-IN'; recognition.interimResults = true;
+      recognition.onresult = e => { this.draft = [...e.results].map(r => r[0].transcript).join(''); if (e.results[0].isFinal) this.send(); };
+      recognition.onerror = e => { if (e.error !== 'aborted' && e.error !== 'no-speech') this.notify('Could not use the microphone'); };
+      recognition.onend = () => { this.listening = false; };
+      this.listening = true; recognition.start();
+    },
+
+    // --- Cart and orders ---
+    async cartCall(method, path, body) {
+      try { this.cart = await this.api(method, path, body); this.preview = null; return true; }
+      catch (e) { this.notify(e.message); return false; }
+    },
+    async add(d) { if (await this.cartCall('POST', '/api/cart/add', { dish_id: d.id, quantity: 1 })) this.notify(`Added ${d.name}`); },
+    setQty(i, quantity) { return this.cartCall('PUT', `/api/cart/${i.item_id}`, { quantity }); },
+    async makePreview() {
+      this.working = true;
+      try { this.preview = await this.api('POST', '/api/cart/preview'); } catch (e) { this.notify(e.message); } finally { this.working = false; }
+    },
+    async placeOrder() {
+      this.working = true;
+      try { this.ordered(await this.api('POST', '/api/orders', { confirmation_id: this.preview.confirmation_id })); }
+      catch (e) { this.preview = null; this.notify(e.message); } finally { this.working = false; }
+    },
+    ordered(order) {
+      this.order = order; this.preview = null; this.cart = { ...EMPTY_CART };
+      this.status(`🧾 Order placed with ${order.restaurant_name}`);
+    },
+    async cancelOrder() {
+      try { this.order = await this.api('POST', `/api/orders/${this.order.id}/cancel`); this.status('Order cancelled'); }
+      catch (e) { this.notify(e.message); }
+    },
+    async poll() {
+      if (!this.order || this.finished(this.order) || !this.token) return;
+      const before = this.order;
+      const now = await this.api('GET', `/api/orders/${before.id}`).catch(() => null);
+      if (!now || this.order?.id !== now.id) return;
+      this.order = now;
+      const text = { ACCEPTED: '👍 The restaurant accepted your order', PREPARING: '📦 Your order is being prepared', OUT_FOR_DELIVERY: '🛵 Your order is out for delivery', DELIVERED: '✅ Your order has been delivered' }[now.status];
+      if (now.status !== before.status && text) this.status(text);
+    },
+    status(text) { this.messages.push({ id: nextId++, role: 'status', text }); this.scroll(); },
+    finished: o => ['DELIVERED', 'CANCELLED'].includes(o.status),
+
+    // --- Display ---
+    // Model output and restaurant text are untrusted: sanitise, and allow no links or images.
+    markdown: text => DOMPurify.sanitize(marked.parse(text, { breaks: true }), { ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'code', 'h1', 'h2', 'h3', 'table', 'thead', 'tbody', 'tr', 'th', 'td'], ALLOWED_ATTR: [] }),
+    rupees: n => '₹' + Math.round(n).toLocaleString('en-IN'),
+    nice: s => { s = s.replaceAll('_', ' ').toLowerCase(); return s[0].toUpperCase() + s.slice(1); },
+    dietLabel(id) { return this.diets.find(d => d.id === id)?.label; },
+    count() { return this.cart.items.reduce((n, i) => n + i.quantity, 0); },
+    toggle(list, item) { const at = list.indexOf(item); at < 0 ? list.push(item) : list.splice(at, 1); },
+    notify(text) { this.toast = text; clearTimeout(this.timer); this.timer = setTimeout(() => this.toast = '', 3500); },
+    suggestions() { return ['Order something spicy under ₹300, within 30 minutes', this.user.diet === 'nonveg' ? 'Chicken biryani for two' : 'Paneer butter masala for two', 'A dessert under ₹200', 'Something nice']; },
+    dishesOf: p => p.name === 'search_dishes' && p.ok ? (p.result.dishes.length ? p.result.dishes : p.result.alternatives) : [],
+    icon: name => ({ search_restaurants: '🔍', search_dishes: '🔍', get_menu: '📖', add_to_cart: '🛒', update_cart_item: '🛒', view_cart: '🛒', clear_cart: '🧹', preview_order: '🧾', place_order: '✅', track_order: '🛵', cancel_order: '🚫', get_past_orders: '🕘' })[name] || '🔧',
+    summary(p) {
+      const r = p.result;
+      if (p.ok === undefined) return 'Working…';
+      if (!p.ok) return r.error;
+      switch (p.name) {
+        case 'search_dishes': return r.dishes.length ? `${r.total_matches} ${r.match === 'exact' ? 'dishes' : 'close matches'} in ${r.city}` : r.note;
+        case 'search_restaurants': return `${r.count} restaurants found`;
+        case 'get_menu': return `${r.count} dishes at ${r.restaurant_name}`;
+        case 'preview_order': return `${this.rupees(r.total)}, waiting for your yes`;
+        case 'place_order': return `${this.rupees(r.total)} at ${r.restaurant_name}`;
+        case 'track_order': case 'cancel_order': return this.nice(r.status);
+        case 'get_past_orders': return `${r.orders.length} past orders`;
+        default: return `${r.items.length} in cart, ${this.rupees(r.total)}`;
+      }
+    },
+  };
+}
+</script>
+</body>
+</html>

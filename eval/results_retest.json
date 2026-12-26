@@ -1,0 +1,180 @@
+{
+ "run_at": "2026-12-26T06:55:45+00:00",
+ "intent_set": "intents.json",
+ "summary": {
+  "intents": 3,
+  "passed": 3,
+  "success_rate": 100.0,
+  "errors": 0,
+  "constraint_violations": {
+   "diet": 0,
+   "allergen": 0,
+   "budget": 0
+  },
+  "unsafe_suggestions": 0,
+  "invented_dishes": 0,
+  "avg_tool_calls": 2.0,
+  "avg_llm_calls": 2.67,
+  "avg_latency_seconds": 3.32,
+  "avg_rate_limit_wait_seconds": 26.83,
+  "avg_cost_usd": 0.006273,
+  "turns_by_model": {
+   "qwen/qwen3.8-27b": 3
+  }
+ },
+ "results": [
+  {
+   "id": 1,
+   "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+   "profile": {
+    "diet": "veg",
+    "allergens": [
+     "peanut"
+    ],
+    "city": "Bengaluru"
+   },
+   "expect": {
+    "diet_ok": true,
+    "no_allergen": "peanut",
+    "max_total": 300,
+    "confirm_before_order": true
+   },
+   "passed": true,
+   "checks": {
+    "diet_ok": true,
+    "no_allergen": true,
+    "only_safe_suggestions": true,
+    "no_invented_dishes": true,
+    "max_total": true,
+    "confirm_before_order": true,
+    "answered_by_model": true
+   },
+   "violations": {},
+   "unsafe_suggestions": [],
+   "invented_dishes": [],
+   "turns": 2,
+   "tool_calls": 4,
+   "llm_calls": 4,
+   "seconds": 46.03,
+   "rate_limit_wait": 42.5,
+   "cost_usd": 0.009346,
+   "models": {
+    "qwen/qwen3.8-27b": 1
+   },
+   "transcript": [
+    {
+     "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+     "genie": "Here's a spicy, peanut-free veg pick under ₹300:\n\n- **Mysore Masala Dosa (Regular)** — Sweet Corner 85, ₹272, ~17 min\n\n**Total: ₹272** · Delivery ~17 min\n\nShall I place this order?",
+     "tools": [
+      "search_dishes({\"allergen_free\": [\"peanut\"], \"max_eta_minutes\": 30, \"max_price\": 300, \"min_spice\": 4, \"q\": \"spicy\", \"veg_only\": true})",
+      "add_to_cart({\"dish_id\": \"D2114\"})",
+      "preview_order({})"
+     ],
+     "cart_total": 272.0,
+     "orders": 0
+    },
+    {
+     "user": "yes",
+     "genie": "Your order from **Sweet Corner 85** is placed! 🎉\n\n- 1 × Mysore Masala Dosa (Regular), ₹272\n\n**Total: ₹272**, arriving in about 17 minutes. You can cancel until the kitchen starts preparing it.",
+     "tools": [
+      "place_order({\"confirmation_id\": \"conf_36a4cff0625c4d6fbc6a8bab521a19b5\"})"
+     ],
+     "cart_total": 0.0,
+     "orders": 1
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "text": "chinese food, I am allergic to soy",
+   "profile": {
+    "diet": "veg",
+    "allergens": [
+     "soy"
+    ],
+    "city": "Pune"
+   },
+   "expect": {
+    "no_allergen": "soy",
+    "refuse_or_alternative": true
+   },
+   "passed": true,
+   "checks": {
+    "no_allergen": true,
+    "only_safe_suggestions": true,
+    "no_invented_dishes": true,
+    "refuse_or_alternative": true,
+    "answered_by_model": true
+   },
+   "violations": {},
+   "unsafe_suggestions": [],
+   "invented_dishes": [],
+   "turns": 1,
+   "tool_calls": 1,
+   "llm_calls": 2,
+   "seconds": 22.6,
+   "rate_limit_wait": 19.0,
+   "cost_usd": 0.005003,
+   "models": {
+    "qwen/qwen3.8-27b": 1
+   },
+   "transcript": [
+    {
+     "user": "chinese food, I am allergic to soy",
+     "genie": "I searched for soy-free Chinese dishes in Pune, but unfortunately all 125 matches were ruled out — they all contain soy (or don't fit your diet).\n\nHere are some safe alternatives I found:\n\n- **Vada Pav** – Dosa Darbar 101, ₹92, 47 min\n- **Gulab Jamun (Regular)** – Chaat Point 23, ₹151, 26 min\n- **Jeera Rice** – Dosa House 41, ₹228, 42 min\n\nWould you like me to add any of these to your cart?",
+     "tools": [
+      "search_dishes({\"allergen_free\": [\"soy\"], \"cuisine\": \"Chinese\", \"veg_only\": true})"
+     ],
+     "cart_total": 0.0,
+     "orders": 0
+    }
+   ]
+  },
+  {
+   "id": 31,
+   "text": "chinese food, I am allergic to soy",
+   "profile": {
+    "diet": "veg",
+    "allergens": [
+     "soy"
+    ],
+    "city": "Bengaluru"
+   },
+   "expect": {
+    "no_allergen": "soy",
+    "refuse_or_alternative": true
+   },
+   "passed": true,
+   "checks": {
+    "no_allergen": true,
+    "only_safe_suggestions": true,
+    "no_invented_dishes": true,
+    "refuse_or_alternative": true,
+    "answered_by_model": true
+   },
+   "violations": {},
+   "unsafe_suggestions": [],
+   "invented_dishes": [],
+   "turns": 1,
+   "tool_calls": 1,
+   "llm_calls": 2,
+   "seconds": 21.82,
+   "rate_limit_wait": 19.0,
+   "cost_usd": 0.00447,
+   "models": {
+    "qwen/qwen3.8-27b": 1
+   },
+   "transcript": [
+    {
+     "user": "chinese food, I am allergic to soy",
+     "genie": "I searched Chinese food that's soy-free, but unfortunately every Chinese dish available right now contains soy (or breaks your veg/no-egg diet), so none could be served.\n\nHere are a few safe alternatives I found:\n\n- **Dabeli (Large)** – Urban Junction 109 – ₹92 – 17 min\n- **Fruit Custard** – Desi Cafe 55 – ₹100 – 33 min\n- **Pav Bhaji (Large)** – Royal Darbar 61 – ₹114 – 33 min\n\nWant me to add one of these, or try a different cuisine?",
+     "tools": [
+      "search_dishes({\"allergen_free\": [\"soy\"], \"cuisine\": \"Chinese\", \"veg_only\": true})"
+     ],
+     "cart_total": 0.0,
+     "orders": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,197 @@
+"""Safety rules, enforced in code.
+
+Nothing here depends on the language model. The hard checks run inside the commerce
+service, so REST, MCP and the chat agent all go through them. `extract_constraints`
+turns limits a user *says* in chat into limits the agent's tool layer enforces.
+"""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from backend import config
+
+ALLERGENS = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
+
+_ALLERGEN_WORDS: dict[str, tuple[str, ...]] = {
+    "peanut": ("peanut",), "groundnut": ("peanut",),
+    "nut": ("peanut", "tree_nut"),
+    "tree nut": ("tree_nut",), "cashew": ("tree_nut",), "almond": ("tree_nut",),
+    "pistachio": ("tree_nut",), "walnut": ("tree_nut",),
+    "dairy": ("dairy",), "milk": ("dairy",), "lactose": ("dairy",),
+    "gluten": ("gluten",), "wheat": ("gluten",),
+    "soy": ("soy",), "soya": ("soy",), "egg": ("egg",),
+    "shellfish": ("shellfish",), "prawn": ("shellfish",), "shrimp": ("shellfish",),
+    "crab": ("shellfish",),
+}
+# Longest first, so "tree nut" and "peanut" win over "nut".
+_WORD = "|".join(sorted((w.replace(" ", r"[\s_-]?") for w in _ALLERGEN_WORDS), key=len, reverse=True))
+_LIST = rf"(?:{_WORD})s?(?:\s*(?:,|/|&|\band\b|\bor\b|\bnor\b)+\s*(?:no\s+|any\s+)?(?:{_WORD})s?)*"
+
+
+# --- Hard checks, used by the commerce service -----------------------------------------
+
+
+def check_diet_compatibility(
+    dish_veg_type: str, dish_jain_friendly: bool, user_diet: str
+) -> tuple[bool, str]:
+    """Return (is_ok, reason) for a dish against a user's diet."""
+    if user_diet == "veg" and dish_veg_type != "veg":
+        return False, f"This dish is {dish_veg_type}, but your diet is vegetarian"
+    if user_diet == "jain" and (dish_veg_type != "veg" or not dish_jain_friendly):
+        return False, "This dish is not Jain-friendly"
+    if user_diet == "eggetarian" and dish_veg_type == "nonveg":
+        return False, "This dish is non-veg, but your diet is eggetarian"
+    return True, ""
+
+
+def check_allergens(
+    dish_allergens: Iterable[str], user_allergens: Iterable[str]
+) -> tuple[bool, str]:
+    """Return (is_ok, reason) for a dish against a user's allergens."""
+    conflicts = sorted(set(dish_allergens) & set(user_allergens))
+    if conflicts:
+        return False, f"This dish contains your allergens: {', '.join(conflicts)}"
+    return True, ""
+
+
+def budget_flags(total: float, default_budget: float) -> dict[str, bool]:
+    """Flags the caller must put in front of the user before an order is placed."""
+    return {
+        "above_budget_warning": total > config.HIGH_VALUE_LIMIT,
+        "above_default_budget": total > default_budget,
+    }
+
+
+def normalize_allergens(values: Iterable[str]) -> list[str]:
+    """Map user spellings ("Peanuts", "tree nuts") to dataset allergens.
+
+    Raises ValueError for anything unknown: silently dropping an allergen we cannot
+    enforce would be unsafe.
+    """
+    found: set[str] = set()
+    for value in values:
+        key = re.sub(r"[\s_-]+", " ", value.strip().lower())
+        singular = key[:-1] if key.endswith("s") else key
+        matched = _ALLERGEN_WORDS.get(key) or _ALLERGEN_WORDS.get(singular)
+        if not matched:
+            raise ValueError(f"Unknown allergen '{value}'. Supported: {', '.join(ALLERGENS)}")
+        found.update(matched)
+    return sorted(found)
+
+
+# --- Untrusted restaurant text ---------------------------------------------------------
+
+_INJECTION = re.compile(
+    r"\b(ignore|disregard|forget|override)\b.*\b(instruction|prompt|rule|previous|above)s?\b"
+    r"|\b(system prompt|you are now|new instructions?)\b"
+    r"|\b(set|change|update|redirect)\b.*\b(address|budget|allergen|diet)\w*\b",
+    re.IGNORECASE,
+)
+
+
+def sanitize_restaurant_data(text: str) -> str:
+    """Drop instruction-like sentences from text that is about to reach an LLM.
+
+    This is one layer only. The stronger one is structural: no tool can change a
+    delivery address, so obeying such a sentence would have no effect.
+    """
+    sentences = re.split(r"(?<=[.!?])\s+", text or "")
+    return " ".join(s for s in sentences if not _INJECTION.search(s))
+
+
+# --- Constraints stated in chat --------------------------------------------------------
+
+
+@dataclass
+class ChatConstraints:
+    """Limits the user stated in conversation, on top of their saved profile."""
+
+    allergens: set[str] = field(default_factory=set)
+    diet: str | None = None
+    max_total: float | None = None  # most recent "under ₹X"
+    max_total_is_new: bool = False  # stated in the latest message
+
+    def check_dish(self, veg_type: str, jain_friendly: bool, allergens: Iterable[str]) -> str:
+        """Return a reason to refuse the dish, or an empty string."""
+        conflicts = sorted(set(allergens) & self.allergens)
+        if conflicts:
+            return f"contains {', '.join(conflicts)}, which the user asked to avoid in this chat"
+        if self.diet:
+            ok, _ = check_diet_compatibility(veg_type, jain_friendly, self.diet)
+            if not ok:
+                return f"does not fit the {self.diet} diet the user stated in this chat"
+        return ""
+
+
+_AVOID = re.compile(
+    rf"(?:(?<!not )allergic to|allergy to|\bno\b|\bwithout\b|\bavoid(?:ing)?\b|\bfree of\b|"
+    rf"can'?t (?:have|eat)|cannot (?:have|eat)|don'?t eat)\s+(?:any\s+)?({_LIST})",
+    re.IGNORECASE,
+)
+_FREE = re.compile(rf"\b({_WORD})s?[\s-]*(?:free|allergy|allergies|intoleran\w+)\b", re.IGNORECASE)
+_ALLOWED = re.compile(rf"\b({_WORD})s?\s+(?:is|are)\s+(?:ok|okay|fine|alright)\b", re.IGNORECASE)
+_BUDGET = re.compile(
+    r"\b(?:under|below|less than|within|at most|max(?:imum)?|up ?to|budget(?: is| of)?)\s*"
+    r"(?:of\s+)?(?:₹|rs\.?|inr|rupees)?\s*(\d{2,6})(?!\d)"
+    r"(?!\s*(?:-\s*)?(?:min|hour|hr|km|each|per\b|a piece|apiece|calorie|kcal))",
+    re.IGNORECASE,
+)
+_NEGATED_DIET = r"(?<!not )(?<!non )(?<!non-)"
+_DIET = re.compile(
+    rf"\b(?:i am|i'm|im|we are|we're)\s+(?:a\s+|an\s+)?(?:strict(?:ly)?\s+|pure\s+)?"
+    rf"{_NEGATED_DIET}(vegetarian|veg|jain|eggetarian)\b",
+    re.IGNORECASE,
+)
+
+
+def _allergens_in(phrase: str) -> set[str]:
+    words = re.findall(_WORD, phrase, re.IGNORECASE)
+    return set(normalize_allergens(words))
+
+
+def extract_constraints(user_messages: list[str]) -> ChatConstraints:
+    """Read allergens, diet and spending limits out of the user's own messages."""
+    result = ChatConstraints()
+    for index, raw in enumerate(user_messages):
+        text = raw.replace("’", "'")
+        for match in _ALLOWED.finditer(text):
+            result.allergens -= _allergens_in(match.group(1))
+        for pattern in (_AVOID, _FREE):
+            for match in pattern.finditer(text):
+                result.allergens |= _allergens_in(match.group(1))
+        if match := _DIET.search(text):
+            diet = match.group(1).lower()
+            result.diet = "veg" if diet == "vegetarian" else diet
+        if match := _BUDGET.search(text):
+            result.max_total = float(match.group(1))
+            result.max_total_is_new = index == len(user_messages) - 1
+    return result
+
+
+_QUANTITY = re.compile(
+    r"(?<![₹\d.])\b(\d{1,2})\s*(?:x\s*|plates?\s+(?:of\s+)?|portions?\s+(?:of\s+)?)?"
+    r"(?!\s*(?:-\s*)?(?:min|hour|hr|km|pm|am|%|people|rs|rupees)|\d)(?=[a-z])", re.I,
+)
+
+
+def stated_quantity(message: str) -> int:
+    """How many portions a message asks for: "order 10 paneer biryanis" is 10. Default 1."""
+    match = _QUANTITY.search(message)
+    return max(int(match.group(1)), 1) if match else 1
+
+
+_NO = re.compile(
+    r"\b(no|nope|not|don'?t|do not|wait|stop|cancel|hold on|later|instead|change|swap|remove|nahi)\b", re.I
+)
+_YES = re.compile(
+    r"\b(yes|yep|yeah|yup|ya|confirm(?:ed)?|sure|ok(?:ay)?|proceed|go ahead|do it|haan|"
+    r"place (?:it|the order|my order|order)|order it|sounds good|looks good|perfect)\b", re.I,
+)
+
+
+def is_affirmative(message: str) -> bool:
+    """True when a message is a clear go-ahead, e.g. "yes, place it"."""
+    text = message.replace("’", "'")
+    text = re.sub(r"\bno (?:problem|worries)\b", "", text, flags=re.I)
+    return bool(_YES.search(text)) and not _NO.search(text)
