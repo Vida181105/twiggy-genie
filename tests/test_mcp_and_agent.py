@@ -289,6 +289,26 @@ async def test_follow_ups_see_recent_dishes_and_past_orders(user, script):
     assert search["result"]["dishes"][1]["id"] in llm.seen[0][0]["content"]
 
 
+async def test_reply_language_follows_the_user(user, script):
+    client = await user()
+    for message, history, expected in (
+        ("order from Spice House 7", [], "English."), ("कुछ तीखा खिलाओ", [], "simple Hinglish"),
+        ("2", [{"role": "user", "content": "kuch teekha khilao"}], "simple Hinglish"),
+        ("something mild please", [{"role": "user", "content": "kuch teekha khilao"}], "English."),
+    ):
+        llm = script("ok", "ok")
+        await chat(client, message, history)
+        assert f"Reply language: {expected}" in llm.seen[0][0]["content"]
+    script("नहीं मिला", "Not found")
+    assert (await chat(client, "order from Spice House 7"))[0] == "Not found"
+
+
+async def test_missing_cuisine_is_not_passed_off_as_another(user):
+    async with mcp_session(await user()) as session:
+        result = (await session.call_tool("search_dishes", {"cuisine": "Desserts", "restaurant_id": "R001"})).structuredContent
+    assert result["match"] == "none" and "not Desserts" in result["note"]
+
+
 async def test_opening_message_that_names_food_must_search(user, script):
     client = await user()
     for message, required in [("chinese food please", True), ("something nice", False)]:

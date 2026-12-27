@@ -319,6 +319,8 @@ async def search_dishes(
         safe = [d for d in everything if all(keep(d) for _, keep in limits)]
         same_cuisine = [d for d in safe if d.cuisine in {w.cuisine for w in wanted}]
         alternatives = _varied(sorted(same_cuisine or safe, key=order), 4)
+        if cuisine and alternatives and all(cuisine.lower() not in d.cuisine.lower() for d in alternatives):
+            note += f" The alternatives are other kinds of food, not {cuisine}: say so."
         cheapest = min(
             (d for d in wanted if all(keep(d) for label, keep in limits if label != "price")),
             key=lambda d: d.price, default=None,
