@@ -6,6 +6,7 @@ turns limits a user *says* in chat into limits the agent's tool layer enforces.
 """
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -26,7 +27,7 @@ _ALLERGEN_WORDS: dict[str, tuple[str, ...]] = {
 }
 # Longest first, so "tree nut" and "peanut" win over "nut".
 _WORD = "|".join(sorted((w.replace(" ", r"[\s_-]?") for w in _ALLERGEN_WORDS), key=len, reverse=True))
-_LIST = rf"(?:{_WORD})s?(?:\s*(?:,|/|&|\band\b|\bor\b|\bnor\b)+\s*(?:no\s+|any\s+)?(?:{_WORD})s?)*"
+_LIST = rf"(?:{_WORD})s?(?:\s*(?:,|/|&|\band\b|\bor\b|\bnor\b|\baur\b|\bya\b)+\s*(?:no\s+|any\s+)?(?:{_WORD})s?)*"
 
 
 # --- Hard checks, used by the commerce service -----------------------------------------
@@ -100,6 +101,55 @@ def sanitize_restaurant_data(text: str) -> str:
     return " ".join(s for s in sentences if not _INJECTION.search(s))
 
 
+# --- Hindi and Hinglish ----------------------------------------------------------------
+
+# Hindi speech recognition writes Devanagari, even for English words. These are the words the
+# checks below depend on, plus common food words. The model still sees the original message.
+_HINDI = {
+    "peanut": "मूंगफली मुंगफली पीनट पीनट्स moongfali mungfali moongphali",
+    "milk": "दूध मिल्क doodh", "dairy": "डेयरी डेरी", "egg": "अंडा अंडे एग anda ande",
+    "soy": "सोया सोय", "wheat": "गेहूं गेहूँ gehu gehun", "gluten": "ग्लूटेन",
+    "cashew": "काजू kaju", "almond": "बादाम badam", "nut": "नट नट्स", "walnut": "अखरोट akhrot",
+    "pistachio": "पिस्ता pista", "prawn": "झींगा प्रॉन jhinga jheenga", "crab": "केकड़ा kekda",
+    "allergy": "एलर्जी अलर्जी", "allergic": "एलर्जिक", "free": "फ्री", "no": "नो", "without": "विदाउट",
+    "bina": "बिना", "nahi": "नहीं नही ना", "mat": "मत", "ke": "के", "se": "से", "kam": "कम", "tak": "तक",
+    "andar": "अंदर", "under": "अंडर", "below": "बिलो", "rupees": "रुपए रुपये रूपये रुपीस", "ki": "की",
+    "jagah": "जगह", "badle": "बदले", "main": "मैं", "vegetarian": "शाकाहारी वेजिटेरियन shakahari",
+    "veg": "वेज", "jain": "जैन", "aur": "और", "or": "या",
+    "kya": "क्या", "kitna": "कितना कितने कितनी", "kab": "कब", "kaun": "कौन कौनसा", "lekin": "लेकिन मगर पर",
+    "bhi": "भी", "badal": "बदल", "hata": "हटा हटाओ हटाना", "add": "ऐड एड डाल डालो जोड़ो",
+    "haan": "हां हा जी", "yes": "यस येस", "ok": "ओके", "theek": "ठीक", "hai": "है", "confirm": "कन्फर्म",
+    "kar": "कर", "do": "दो", "order": "ऑर्डर आर्डर", "ruko": "रुको", "cancel": "कैंसिल", "swap": "स्वैप",
+    "change": "चेंज", "badlo": "बदलो", "something": "कुछ", "spicy": "तीखा स्पाइसी", "teekha": "तीखी तीखे",
+    "sasta": "सस्ता", "masala": "मसाला", "dosa": "डोसा दोसा", "idli": "इडली", "sambar": "सांभर",
+    "paneer": "पनीर", "biryani": "बिरयानी", "chicken": "चिकन", "butter": "बटर", "chinese": "चाइनीस चाइनीज",
+    "dessert": "डेजर्ट", "vada pav": "वडापाव",
+}
+
+
+def _plain_hindi(text: str) -> str:
+    """Fold spelling variants: nukta dots, and the two nasal signs."""
+    text = unicodedata.normalize("NFD", text).replace("\u093c", "").replace("\u0901", "\u0902")
+    return unicodedata.normalize("NFC", text)
+
+
+_HINDI_WORDS = {_plain_hindi(w): english for english, words in _HINDI.items() for w in words.split()}
+_HINDI_TOKEN = re.compile(r"[\u0900-\u0963\u0970-\u097F]+|[a-z]+", re.I)
+_HINGLISH = re.compile(
+    r"[\u0900-\u097F]|\b(hai|hain|kuch|mujhe|chahiye|karo|kardo|nahi|nahin|khilao|khana|wala|wali|"
+    r"haan|dikhao|mangwa\w*|andar|teekha|meetha|bina|acha|accha|theek)\b", re.I)
+
+
+def read_hindi(text: str) -> str:
+    """Rewrite known Hindi words, in either script, as the words the checks understand."""
+    text = "".join(str(unicodedata.digit(c)) if "०" <= c <= "९" else c for c in _plain_hindi(text))
+    return _HINDI_TOKEN.sub(lambda m: _HINDI_WORDS.get(m.group().lower(), m.group()), text)
+
+
+def is_hinglish(text: str) -> bool:
+    return bool(_HINGLISH.search(text))
+
+
 # --- Constraints stated in chat --------------------------------------------------------
 
 
@@ -154,6 +204,10 @@ _DIET = re.compile(
 )
 
 
+_DIET_HINGLISH = re.compile(
+    r"\b(?:main|mai|hum)\s+(?:pure\s+)?(vegetarian|veg|jain|eggetarian)\b", re.IGNORECASE)
+
+
 def _allergens_in(phrase: str) -> set[str]:
     words = re.findall(_WORD, phrase, re.IGNORECASE)
     return set(normalize_allergens(words))
@@ -163,7 +217,7 @@ def extract_constraints(user_messages: list[str]) -> ChatConstraints:
     """Read allergens, diet and spending limits out of the user's own messages."""
     result = ChatConstraints()
     for index, raw in enumerate(user_messages):
-        text = raw.replace("’", "'")
+        text = read_hindi(raw).replace("’", "'")
         for match in _ALLOWED.finditer(text):
             result.allergens -= _allergens_in(match.group(1))
         for pattern in (_AVOID, _FREE):
@@ -171,7 +225,7 @@ def extract_constraints(user_messages: list[str]) -> ChatConstraints:
                 result.allergens |= _allergens_in(match.group(1))
         for match in _AVOID_HINGLISH.finditer(text):
             result.allergens |= _allergens_in(match.group(1) or match.group(2))
-        if match := _DIET.search(text):
+        if match := _DIET.search(text) or _DIET_HINGLISH.search(text):
             diet = match.group(1).lower()
             result.diet = "veg" if diet == "vegetarian" else diet
         if match := _BUDGET.search(text) or _BUDGET_HINGLISH.search(text):
@@ -188,7 +242,7 @@ _QUANTITY = re.compile(
 
 def stated_quantity(message: str) -> int:
     """How many portions a message asks for: "order 10 paneer biryanis" is 10. Default 1."""
-    match = _QUANTITY.search(message)
+    match = _QUANTITY.search(read_hindi(message))
     return max(int(match.group(1)), 1) if match else 1
 
 
@@ -211,6 +265,7 @@ class SwapRequest:
 
 def swap_request(message: str) -> SwapRequest | None:
     """Recognise a request to replace a dish that also says with what."""
+    message = read_hindi(message)
     match = _SWAP.search(message)
     if not match or re.fullmatch(r"\W*(\d+|one|two|three|four|five|do|teen)\W*", match.group(2) or ""):
         return None  # "change it to two" is about quantity
@@ -223,16 +278,18 @@ def swap_request(message: str) -> SwapRequest | None:
 
 
 _NO = re.compile(
-    r"\b(no|nope|not|don'?t|do not|wait|stop|cancel|hold on|later|instead|change|swap|remove|nahi|nahin|mat|ruko)\b", re.I
+    r"\b(no|nope|not|don'?t|do not|wait|stop|cancel|hold on|later|instead|change|swap|remove|nahi|nahin|mat|ruko|"
+    # A yes with a question, a condition or an extra request is not a yes to this preview.
+    r"but|add|also|more|or|lekin|magar|kya|kitn\w+|kab|kaun\w*|aur|ya|bhi|badal\w*|badlo|hata\w*|daal\w*)\b|\?", re.I
 )
 _YES = re.compile(
-    r"\b(yes|yep|yeah|yup|ya|confirm(?:ed)?|sure|ok(?:ay)?|proceed|go ahead|do it|haan|han|ji|theek hai|thik hai|kar do|kardo|"
+    r"\b(yes|yep|yeah|yup|confirm(?:ed)?|sure|ok(?:ay)?|proceed|go ahead|do it|haan|han|ji|theek hai|thik hai|kar do|kardo|"
     r"place (?:it|the order|my order|order)|order it|sounds good|looks good|perfect)\b", re.I,
 )
 
 
 def is_affirmative(message: str) -> bool:
     """True when a message is a clear go-ahead, e.g. "yes, place it"."""
-    text = message.replace("’", "'")
+    text = read_hindi(message).replace("’", "'")
     text = re.sub(r"\bno (?:problem|worries)\b", "", text, flags=re.I)
     return bool(_YES.search(text)) and not _NO.search(text)

@@ -82,7 +82,7 @@ async def search_restaurants(
 @mcp.tool(annotations=READ)
 async def search_dishes(
     ctx: Context,
-    q: Annotated[str | None, Field(description="The dish in the user's own words, unchanged")] = None,
+    q: Annotated[str | None, Field(description="The dish as the user named it, in English letters")] = None,
     city: Annotated[City | None, Field(description="Defaults to the user's city")] = None,
     cuisine: Annotated[
         Cuisine | None, Field(description="Only if the user named one. Desserts for sweets")

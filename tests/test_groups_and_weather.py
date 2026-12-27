@@ -166,6 +166,7 @@ async def test_agent_does_not_force_an_unclear_swap(user, script):  # noqa: F811
     ("replace it with something cheaper", "it", False, True),
     ("can I get idli instead of dosa", "dosa", False, False),
     ("paneer ki jagah kuch kam teekha", "paneer", True, False),
+    ("पनीर की जगह कुछ कम तीखा", "paneer", True, False),
 ])
 def test_swap_requests_are_recognised(message, mentions, milder, cheaper):
     found = swap_request(message)

@@ -72,7 +72,7 @@ Your own account's token is under *Profile → Copy my MCP access token* in the 
 - **Asks again above ₹2,000.** `place_order` refuses such an order until it is repeated with `confirm_high_value`, for any MCP client.
 - **Limits you mention in chat** ("no peanuts", "under ₹300") are parsed and enforced as well.
 - **Honest answers.** Search explains why nothing matched and offers safe alternatives. Replies with invented prices are discarded.
-- **Extras:** live tool trace, streamed replies, memory of past orders, order status pushed into the chat over SSE, voice ordering with spoken replies (in browsers that support it), Hinglish, group orders, and suggestions by time of day and weather.
+- **Extras:** live tool trace, streamed replies, memory of past orders, order status pushed into the chat over SSE, voice ordering with spoken replies that can be stopped or turned off (in browsers that support it), Hinglish (typed or spoken: tap *Listening for* under the message box), group orders, and suggestions by time of day and weather.
 - **Group orders.** *Order with friends* beside the cart gives a link. Friends join without an account and pick dishes that are safe for *them*. Only the host can place the order.
 
 ## Evals

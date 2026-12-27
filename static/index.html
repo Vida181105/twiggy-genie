@@ -36,7 +36,7 @@
     @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
   </style>
 </head>
-<body class="h-dvh overflow-hidden bg-slate-900 text-slate-200" x-data="genie()" x-cloak>
+<body class="h-dvh overflow-hidden bg-slate-900 text-slate-200" x-data="genie()" x-cloak @keydown.escape.window="hush()">
 
 <!-- Sign in -->
 <template x-if="!user && !invite">
@@ -215,6 +215,11 @@
             <button type="button" x-show="canListen" class="btn-quiet px-3" :class="listening && 'border-rose-500 text-rose-300'" @click="listen()" :aria-label="listening ? 'Stop listening' : 'Speak your order'">🎙️</button>
             <button class="btn-main" :disabled="busy || !draft.trim()">Send</button>
           </div>
+          <div class="mx-auto mt-2 flex max-w-2xl flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+            <button type="button" x-show="canListen" class="cursor-pointer py-1 hover:text-white" @click="switchVoice()" title="Tap to change what the microphone listens for">🎙️ Listening for: <span class="font-semibold text-emerald-300" x-text="hindi ? 'Hindi + English' : 'English'"></span></button>
+            <button type="button" x-show="canSpeak" class="cursor-pointer py-1 hover:text-white" role="switch" :aria-checked="voiceReplies" @click="toggleReplies()"><span x-text="voiceReplies ? '🔊' : '🔇'"></span> Spoken replies: <span class="font-semibold" :class="voiceReplies && 'text-emerald-300'" x-text="voiceReplies ? 'On' : 'Off'"></span></button>
+            <button type="button" x-show="speaking" class="ml-auto cursor-pointer rounded-lg bg-rose-500/15 px-3 py-1 font-semibold text-rose-300 hover:bg-rose-500/30" @click="hush()">■ Stop talking</button>
+          </div>
           <button type="button" class="btn-quiet mx-auto mt-2 w-full max-w-2xl lg:hidden" @click="sheet = true" x-show="cart.items.length || order"><span x-text="cart.items.length ? `View cart · ${count()} ${count() === 1 ? 'item' : 'items'} · ${rupees(cart.total)}` : 'View your order'"></span></button>
         </form>
       </section>
@@ -318,7 +323,8 @@ function genie() {
     steps: ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'],
     statusText: { PLACED: 'Order placed', ACCEPTED: 'Restaurant accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered' },
     messages: [], draft: '', cart: { ...EMPTY_CART }, preview: null, order: null, usual: null,
-    sheet: false, profile: null, toast: '', listening: false, chat: 0, tracking: null, spoken: false,
+    sheet: false, profile: null, toast: '', listening: false, hindi: localStorage.getItem('twiggy_voice') === 'hi', chat: 0, tracking: null, spoken: false,
+    speaking: false, voiceReplies: localStorage.getItem('twiggy_replies') !== 'off', canSpeak: 'speechSynthesis' in window,
     invite: null, group: null, menu: [], menuHidden: 0, hosting: null, weather: null,
     canListen: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
 
@@ -377,7 +383,7 @@ function genie() {
       if (orders.length) this.usual = orders[0].items.map(i => i.name).join(', ') + ' from ' + orders[0].restaurant_name;
     },
     logout() {
-      window.speechSynthesis?.cancel();
+      this.hush();
       localStorage.removeItem('twiggy_token');
       Object.assign(this, { token: null, user: null, cart: { ...EMPTY_CART }, preview: null, order: null, usual: null, profile: null, sheet: false, tracking: null, group: null, hosting: null, weather: null });
       this.newChat();
@@ -493,7 +499,7 @@ function genie() {
     },
 
     // --- Chat ---
-    newChat() { this.chat++; this.messages = []; this.busy = false; this.draft = ''; },
+    newChat() { this.hush(); this.chat++; this.messages = []; this.busy = false; this.draft = ''; },
     async send(text, spoken = false) {
       text = (text ?? this.draft).trim();
       if (!text || this.busy) return;
@@ -501,7 +507,7 @@ function genie() {
       const history = this.messages.filter(m => m.role !== 'status').slice(-20)
         .map(m => ({ role: m.role, content: m.role === 'user' ? m.text : m.parts.filter(p => p.type === 'text').map(p => p.text).join('\n') }))
         .filter(m => m.content);
-      this.draft = ''; this.busy = true; this.spoken = spoken; window.speechSynthesis?.cancel();
+      this.draft = ''; this.busy = true; this.spoken = spoken; this.hush();
       this.messages.push({ id: nextId++, role: 'user', text });
       this.messages.push({ id: nextId++, role: 'assistant', parts: [], streaming: true });
       const reply = this.messages.at(-1);
@@ -548,18 +554,39 @@ function genie() {
     },
     // Someone who spoke gets a spoken answer; someone who typed does not.
     speak(reply) {
-      if (!window.speechSynthesis) return;
+      if (!this.canSpeak || !this.voiceReplies) return;
       const text = reply.parts.filter(p => p.type === 'text').map(p => p.text).join('. ')
         .replace(/₹\s*([\d,]*\d)/g, '$1 rupees').replace(/[*_#`|]/g, '').replace(/\p{Extended_Pictographic}/gu, '');
-      const speech = new SpeechSynthesisUtterance(text);
-      speech.lang = 'en-IN';
-      window.speechSynthesis.speak(speech);
+      // One utterance per sentence: Chrome cuts long ones off.
+      const parts = text.split(/(?<=[.!?])\s+|\n+/).map(t => t.trim()).filter(t => /[\p{L}\p{N}]/u.test(t));
+      if (!parts.length) return;
+      this.speaking = true;
+      parts.forEach((part, i) => {
+        const speech = new SpeechSynthesisUtterance(part);
+        speech.lang = this.hindi ? 'hi-IN' : 'en-IN';
+        if (i === parts.length - 1) speech.onend = speech.onerror = () => { if (this.utterance === speech) this.speaking = false; };
+        this.utterance = speech;
+        window.speechSynthesis.speak(speech);
+      });
+    },
+    hush() { this.speaking = false; window.speechSynthesis?.cancel(); },
+    toggleReplies() {
+      this.voiceReplies = !this.voiceReplies;
+      localStorage.setItem('twiggy_replies', this.voiceReplies ? 'on' : 'off');
+      if (!this.voiceReplies) this.hush();
+    },
+    switchVoice() {
+      this.hindi = !this.hindi;
+      localStorage.setItem('twiggy_voice', this.hindi ? 'hi' : 'en');
+      if (this.listening) this.recognition.stop();
+      this.notify(this.hindi ? 'Speak in Hindi, English or both' : 'Speak in English');
     },
     listen() {
       if (this.listening) return this.recognition.stop();
+      this.hush();  // or the microphone hears Genie
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       const recognition = this.recognition = new Recognition();
-      recognition.lang = 'en-IN'; recognition.interimResults = true;
+      recognition.lang = this.hindi ? 'hi-IN' : 'en-IN'; recognition.interimResults = true;
       recognition.onresult = e => { this.draft = [...e.results].map(r => r[0].transcript).join(''); if (e.results[0].isFinal) this.send(this.draft, true); };
       recognition.onerror = e => { if (e.error !== 'aborted' && e.error !== 'no-speech') this.notify('Could not use the microphone'); };
       recognition.onend = () => { this.listening = false; };

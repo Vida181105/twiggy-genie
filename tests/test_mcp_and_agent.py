@@ -90,6 +90,14 @@ async def test_dish_search_understands_restaurant_names(user):
         assert closed.isError and "RESTAURANT_CLOSED" in closed.content[0].text
 
 
+async def test_dish_search_reads_hindi_but_does_not_guess(user):
+    async with mcp_session(await user()) as session:
+        found = (await session.call_tool("search_dishes", {"q": "मसाला डोसा"})).structuredContent
+        unknown = (await session.call_tool("search_dishes", {"q": "क्ष्त्र"})).structuredContent
+    assert found["match"] == "exact" and all("Masala Dosa" in d["name"] for d in found["dishes"])
+    assert unknown["match"] == "none" and unknown["dishes"] == []
+
+
 async def test_partial_matches_keep_the_kind_of_dish(user):
     async with mcp_session(await user(city="Hyderabad")) as session:
         result = (await session.call_tool("search_dishes", {"q": "cheese biryani"})).structuredContent

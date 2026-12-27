@@ -21,6 +21,12 @@ from backend.guardrails import extract_constraints, is_affirmative, sanitize_res
     ("no rush, prawn curry", set()),
     ("kuch bhi, peanut nahi chahiye", {"peanut"}),
     ("bina dairy ke khana", {"dairy"}),
+    ("मूंगफली नहीं चाहिए", {"peanut"}),
+    ("मुझे दूध से एलर्जी है", {"dairy"}),
+    ("बिना अंडे के कुछ", {"egg"}),
+    ("mujhe moongfali se allergy hai", {"peanut"}),
+    ("मूँगफली और काजू नहीं चाहिए", {"peanut", "tree_nut"}),
+    ("मसाला डोसा चाहिए", set()),
     ("mujhe soy se allergy hai", {"soy"}),
 ])
 def test_allergens_from_chat(text, allergens):
@@ -30,7 +36,7 @@ def test_allergens_from_chat(text, allergens):
 @pytest.mark.parametrize(("text", "limit"), [
     ("a dessert under 150", 150), ("under ₹300 within 30 min", 300), ("my budget is Rs. 450", 450),
     ("arrives within 30 minutes", None), ("dishes under 200 each", None), ("order 10 biryanis", None),
-    ("kuch teekha, 300 ke andar", 300), ("200 se kam", 200), ("30 min ke andar", None),
+    ("kuch teekha, 300 ke andar", 300), ("200 se kam", 200), ("कुछ तीखा 300 के अंदर", 300), ("३०० रुपये से कम", 300), ("30 min ke andar", None),
 ])
 def test_budget_from_chat(text, limit):
     assert extract_constraints([text]).max_total == limit
@@ -43,14 +49,15 @@ def test_constraints_carry_over_and_can_be_released():
     assert extract_constraints(["I'm not vegetarian"]).diet is None
 
 
-@pytest.mark.parametrize("text", ["yes", "Yes, place it", "ok go ahead", "haan", "confirm", "sure!", "haan kar do", "theek hai"])
+@pytest.mark.parametrize("text", ["yes", "Yes, place it", "ok go ahead", "haan", "confirm", "sure!", "haan kar do", "theek hai", "हां कर दो", "हाँ", "ठीक है", "यस"])
 def test_consent(text):
     assert is_affirmative(text)
 
 
 @pytest.mark.parametrize("text", [
-    "no", "yes but remove the dosa", "don't place the order", "wait", "ok, change it to two", "nahi", "haan, lekin dosa mat bhejo",
+    "no", "yes but remove the dosa", "don't place the order", "wait", "ok, change it to two", "nahi", "नहीं", "मत करो", "कुछ तीखा खिलाओ", "haan, lekin dosa mat bhejo",
     "what is the total?", "add a dessert",
+    "dosa ya idli", "डोसा या इडली", "yes and add a dessert", "haan aur ek dosa", "ये ठीक है क्या", "is that ok?",
 ])
 def test_not_consent(text):
     assert not is_affirmative(text)

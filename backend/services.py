@@ -15,7 +15,9 @@ import aiosqlite
 
 from backend import config
 from backend.database import connect, iso, transaction, utcnow
-from backend.guardrails import budget_flags, check_allergens, check_diet_compatibility
+from backend.guardrails import (
+    budget_flags, check_allergens, check_diet_compatibility, read_hindi,
+)
 from backend.models import (
     Cart, CartItem, Dish, DishSearch, Menu, Order, OrderPreview, PastOrder, PastOrders,
     Restaurant, RestaurantList, User,
@@ -245,7 +247,9 @@ async def search_dishes(
         raise ServiceError(
             "RESTAURANT_CLOSED", f"{place['name']} is closed and cannot take orders right now"
         )
+    q = read_hindi(q) if q else q
     words = _query_words(q)
+    unreadable = bool(q and not words and re.search(r"[\u0900-\u097F]", q))
     if not cuisine:
         named = [w for w in words if w in _CUISINE_WORDS]
         if named:
@@ -272,7 +276,7 @@ async def search_dishes(
     if words and not any(score(d)[0] == len(words) for d in pool):
         pool = everything  # the caller may have guessed the wrong cuisine for a real dish
     best = max((score(d) for d in pool), default=(0, False))
-    wanted = [d for d in pool if score(d) == best] if best[0] or not words else []
+    wanted = [d for d in pool if score(d) == best] if best[0] or not (words or unreadable) else []
     match = "none" if not wanted else "exact" if best[0] == len(words) else "partial"
 
     # 2. What may they have? Record what each limit removed, to explain an empty result.
