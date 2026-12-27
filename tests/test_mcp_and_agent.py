@@ -197,6 +197,13 @@ async def test_invented_dishes_are_discarded(user, script):
     assert "Moon Curry" not in text and results[0]["name"] == "search_dishes"
 
 
+async def test_invented_approximate_prices_are_discarded(user, script):
+    client = await user()
+    script("- **Spice Villa**, ₹ ≈ 180-380", [("search_dishes", {"q": "curry"})], "Here you go")
+    text, _, _ = await chat(client, "order from Spice House 7")
+    assert text == "Here you go"
+
+
 async def test_dishes_invented_after_a_failed_search_are_discarded(user, script):
     client = await user()
     script([("search_dishes", {"q": "zzz", "restaurant_id": "Nowhere 999"})], "- Moon Curry, ₹999",

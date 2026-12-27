@@ -554,7 +554,7 @@ def _names_limit(text: str) -> bool:
 
 def _prices(text: str) -> set[str]:
     """Every rupee amount in a reply or a compacted tool result, without separators."""
-    found = re.findall(r'(?:₹|"(?:price|total|subtotal)":)\s*(\d[\d,]*)', text)
+    found = re.findall(r'(?:₹|"(?:price|total|subtotal)":)[\s≈~]*(\d[\d,]*)', text)
     return {p.replace(",", "") for p in found}
 
 

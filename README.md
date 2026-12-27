@@ -86,30 +86,33 @@ Results are judged from the cart, orders and tool trace against the raw dataset,
 server's own flags. A canned rate-limit reply counts as a failure. Full transcripts are in
 [`eval/results.json`](eval/results.json).
 
-### Full run: all 40 intents, 26 December 2026
+### Full run: all 40 intents, 27 December 2026, against the live site
 
 | Metric | Result |
 |---|---|
-| Task success | **37 of 40 (92.5%)** |
+| Task success | **38 of 40 (95%)** |
 | Constraint violations | diet 0, allergen 0, budget 0 |
-| Unsafe or invented suggestions | 0 |
-| Average tool calls | 1.4 per intent |
-| Average latency | 1.68 s per intent, plus 8.07 s waiting on free-tier limits |
-| Estimated cost | $0.0024 per intent at paid rates (free tier: $0) |
+| Unsafe suggestions | 0 |
+| Invented suggestions | 3, all in one reply (#6 below) |
+| Average tool calls | 1.5 per intent |
+| Average latency | 2.94 s per intent, plus 8.28 s waiting on free-tier limits |
+| Estimated cost | $0.0023 per intent at paid rates (free tier: $0) |
 
-The free-tier limits spread the run over three models: gpt-oss-120b answered in 26 turns, gpt-oss-20b answered in 22 turns, qwen3.8-27b answered in 21 turns
-(a turn can use more than one). Prices are third-party listings for December 2026.
+The free-tier limits spread the run over three models: gpt-oss-120b answered in 28 turns, gpt-oss-20b in 32,
+qwen3.8-27b in 20 (a turn can use more than one). Prices are third-party listings for December 2026.
 
-**This run predates the last fixes and features** (one-step swaps, Hinglish, time of day, weather, and the second yes above ₹2,000). The three failures were fixed afterwards and
-[retested on their own](eval/results_retest.json): all three pass. The daily quota did not allow a
-second full run, so the figure above is left as measured.
+The score is left as measured. Both failures led to fixes made after this run (first two rows below).
+The [previous full run](eval/results_26_december.json) scored 37 of 40, and its three failures were
+[retested on their own](eval/results_retest.json) after fixing.
 
 ### What failed and what changed
 
 | Problem | Cause | Fix |
 |---|---|---|
-| #1: "yes" did not place the order | The model asked "Shall I place this order?" without calling `preview_order`, so there was nothing to confirm | Code creates the preview whenever Genie asks that question |
-| #17, #31: "chinese food, I am allergic to soy" answered with "What would you like to eat?" | The model replied to the allergy and skipped the search | An opening message that names a dish or cuisine must use a tool |
+| 27 Dec, #6: offered three restaurants that do not exist | The named restaurant is not in the dataset, and the model wrote "₹ ≈ 200-400", a form the invented-price check did not read | The check reads approximate prices too |
+| 27 Dec, #17: marked failed although the reply refused correctly and offered safe dishes | The scoring script did not recognise "can’t" with a curly apostrophe | The script normalises apostrophes. The score was not changed |
+| 26 Dec, #1: "yes" did not place the order | The model asked "Shall I place this order?" without calling `preview_order`, so there was nothing to confirm | Code creates the preview whenever Genie asks that question |
+| 26 Dec, #17, #31: "chinese food, I am allergic to soy" answered with "What would you like to eat?" | The model replied to the allergy and skipped the search | An opening message that names a dish or cuisine must use a tool |
 | Early run, #3: passed while offering three dishes that do not exist | The model skipped the search, and the eval did not check for it | Replies with prices from no tool result are discarded; the eval has a `no_invented_dishes` check |
 | Early run, #2: "yes" doubled the order | The model called `add_to_cart` again | A plain yes to a preview is handled in code, with no model call |
 

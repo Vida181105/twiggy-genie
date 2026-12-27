@@ -110,9 +110,9 @@ class Session:
         self.history += [
             {"role": "user", "content": message}, {"role": "assistant", "content": turn["reply"]}
         ]
-        # Models emit exotic spaces and hyphens. Left in, they would hide dish names from checks.
+        # Models emit exotic spaces, hyphens and apostrophes, which would hide words from the checks.
         turn["reply"] = re.sub(r"\s", " ", turn["reply"].replace("\n", "\0")).replace("\0", "\n")
-        turn["reply"] = turn["reply"].replace("\u2011", "-")
+        turn["reply"] = turn["reply"].replace("\u2011", "-").replace("’", "'")
         self.turns.append(turn)
         return turn
 
